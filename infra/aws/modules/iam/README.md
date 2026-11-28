@@ -68,6 +68,7 @@ The S3 policy mirrors the executable client exactly
 `delete_object`/`head_bucket`/presigned `get_object`): `s3:ListBucket` on the
 bucket ARN plus `s3:GetObject`/`s3:PutObject`/`s3:DeleteObject` on
 `<bucket_arn>/*`. No `s3:*`, no ACL/policy mutation, no cross-bucket access.
+*(Added 2026-11-28, Phase 7A D-9:)* object erasure and the media purge also call the adapter's `list_object_versions`, `list_multipart_uploads`, `delete_version` and `abort_multipart_upload`, so the same policy carries `AppBucketVersionAndUploadListing` (`s3:ListBucketVersions` + `s3:ListBucketMultipartUploads` on the bucket ARN) and `AppBucketVersionAndUploadRemoval` (`s3:DeleteObjectVersion` + `s3:AbortMultipartUpload` on `<bucket_arn>/*`). Organization and account deletion reach these calls with media disabled, so the grant must be applied and verified on both deployed roles before the first S3-backed deployment of a build that contains the M0-A0 adapter.
 *(Added 2026-10-18, P6-CI-6:)* the bucket is SSE-KMS with the secrets CMK, so the same policy carries `AppBucketKmsViaS3Only`: `kms:GenerateDataKey` + `kms:Decrypt` on exactly `kms_key_arn`, conditioned on **both** `kms:ViaService = s3.<region>.amazonaws.com` and `kms:EncryptionContext:aws:s3:arn = <bucket_arn>` (S3's context with a Bucket Key). AWS documents `GenerateDataKey` for `PutObject` and `Decrypt` for `GetObject`; the presigned GET runs with the role's credentials. The roles cannot call KMS directly or through Secrets Manager. `app_bucket_kms_scope.tftest.hcl` pins the rendering.
 
 ## 3. Out of scope

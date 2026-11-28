@@ -3,8 +3,10 @@
 # scoped.
 #
 # WHAT THIS PROVES, offline, with a fully mocked provider (no backend, no state, no AWS
-# call): each rendered app_s3 policy is exactly the reviewed three statements — the two S3
-# statements unchanged, plus ONE KMS statement granting kms:GenerateDataKey and kms:Decrypt
+# call): each rendered app_s3 policy is exactly the reviewed five statements — the two original
+# S3 statements unchanged, the two Phase 7A D-9 statements (s3:ListBucketVersions and
+# s3:ListBucketMultipartUploads on the bucket; s3:DeleteObjectVersion and
+# s3:AbortMultipartUpload on its objects), plus ONE KMS statement granting kms:GenerateDataKey and kms:Decrypt
 # on exactly the secrets CMK, conditioned on BOTH kms:ViaService = S3 in this region AND
 # the S3 encryption context equal to the application bucket ARN (the context S3 uses when
 # the bucket's S3 Bucket Key is on). Any widening — another action, another key, a dropped
@@ -80,6 +82,18 @@ run "app_s3_policies_are_exactly_the_two_s3_statements_and_one_s3_scoped_kms_sta
             Sid      = "AppBucketObjects"
             Effect   = "Allow"
             Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+            Resource = "arn:aws:s3:::signalnest-staging-app-testfixture/*"
+          },
+          {
+            Sid      = "AppBucketVersionAndUploadListing"
+            Effect   = "Allow"
+            Action   = ["s3:ListBucketVersions", "s3:ListBucketMultipartUploads"]
+            Resource = "arn:aws:s3:::signalnest-staging-app-testfixture"
+          },
+          {
+            Sid      = "AppBucketVersionAndUploadRemoval"
+            Effect   = "Allow"
+            Action   = ["s3:DeleteObjectVersion", "s3:AbortMultipartUpload"]
             Resource = "arn:aws:s3:::signalnest-staging-app-testfixture/*"
           },
           {

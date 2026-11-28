@@ -54,6 +54,11 @@ INTENDED = {
     ],
     "api-task": [("s3:ListBucket", APP_BUCKET), ("s3:GetObject", f"{APP_BUCKET}/x"),
                  ("s3:PutObject", f"{APP_BUCKET}/x"), ("s3:DeleteObject", f"{APP_BUCKET}/x"),
+                 # Phase 7A D-9: version and multipart listing and removal (object erasure)
+                 ("s3:ListBucketVersions", APP_BUCKET),
+                 ("s3:ListBucketMultipartUploads", APP_BUCKET),
+                 ("s3:DeleteObjectVersion", f"{APP_BUCKET}/x"),
+                 ("s3:AbortMultipartUpload", f"{APP_BUCKET}/x"),
                  # P6-CI-6 D4: the application bucket is SSE-KMS with the secrets CMK, so the
                  # task roles need these two on that key (via S3 only — the condition is in
                  # the identity policy; the boundary must simply not deny them)
@@ -62,6 +67,10 @@ INTENDED = {
                  ("ses:SendEmail", f"arn:aws:ses:{R}:{A}:identity/mail.staging.example.com")],
     "worker-task": [("s3:ListBucket", APP_BUCKET), ("s3:GetObject", f"{APP_BUCKET}/x"),
                     ("s3:PutObject", f"{APP_BUCKET}/x"), ("s3:DeleteObject", f"{APP_BUCKET}/x"),
+                    ("s3:ListBucketVersions", APP_BUCKET),
+                    ("s3:ListBucketMultipartUploads", APP_BUCKET),
+                    ("s3:DeleteObjectVersion", f"{APP_BUCKET}/x"),
+                    ("s3:AbortMultipartUpload", f"{APP_BUCKET}/x"),
                     ("kms:GenerateDataKey", gb.SECRETS_CMK), ("kms:Decrypt", gb.SECRETS_CMK)],
     "migration-task": [],  # inline policy is deliberately empty
     "ci-publisher": [
