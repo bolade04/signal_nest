@@ -299,6 +299,35 @@ resource "aws_iam_role_policy" "app_s3" {
         ]
         Resource = "${var.bucket_arn}/*"
       },
+      # Phase 7A D-9 (review W7A-REV-M0B r1, F-2): object erasure, the media purge and
+      # their verification list every object version, delete marker and in-progress
+      # multipart upload under an organization's prefix, then delete each version and
+      # abort each upload (apps/api/app/privacy/object_erasure.py through the storage
+      # adapter's list_object_versions / list_multipart_uploads / delete_version /
+      # abort_multipart_upload). Organization deletion, and account deletion that deletes
+      # an organization, reach this with the media feature disabled; without these four a
+      # denied call makes every such deletion answer 503 object_erasure_incomplete. Two
+      # bucket-level listings on the bucket ARN and two object-level removals on its
+      # objects: no other bucket, no wildcard action, and no KMS use (none of the four
+      # touches the key).
+      {
+        Sid    = "AppBucketVersionAndUploadListing"
+        Effect = "Allow"
+        Action = [
+          "s3:ListBucketVersions",
+          "s3:ListBucketMultipartUploads",
+        ]
+        Resource = var.bucket_arn
+      },
+      {
+        Sid    = "AppBucketVersionAndUploadRemoval"
+        Effect = "Allow"
+        Action = [
+          "s3:DeleteObjectVersion",
+          "s3:AbortMultipartUpload",
+        ]
+        Resource = "${var.bucket_arn}/*"
+      },
       {
         Sid    = "AppBucketKmsViaS3Only"
         Effect = "Allow"
