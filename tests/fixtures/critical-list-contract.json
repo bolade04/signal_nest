@@ -136,6 +136,9 @@
   "gen_operator_policies.py::TEMP_SCOPED_CAPABILITIES": "SECURITY_CRITICAL_LIST",
   "gen_readonly_verifier_policy.py::AUDIT_READS": "SECURITY_CRITICAL_LIST",
   "gen_readonly_verifier_policy.py::CALLER_READS": "SECURITY_CRITICAL_LIST",
+  "gen_readonly_verifier_policy.py::D9_BOUNDARY_READS": "SECURITY_CRITICAL_LIST",
+  "gen_readonly_verifier_policy.py::D9_ROLE_READS": "SECURITY_CRITICAL_LIST",
+  "gen_readonly_verifier_policy.py::D9_SIMULATION_READS": "SECURITY_CRITICAL_LIST",
   "gen_readonly_verifier_policy.py::IAM_READS": "SECURITY_CRITICAL_LIST",
   "gen_readonly_verifier_policy.py::IAM_STAR_READS": "SECURITY_CRITICAL_LIST",
   "gen_readonly_verifier_policy.py::IDENTITY_CENTRE_READS": "SECURITY_CRITICAL_LIST",
@@ -446,6 +449,8 @@
   "gen_operator_policies.py::WORKLOAD_BUCKETS": "NON_SECURITY_CONFIGURATION",
   "gen_operator_policies.py::_READER": "NON_SECURITY_CONFIGURATION",
   "gen_readonly_verifier_policy.py::ALL_ACTIONS": "NON_SECURITY_CONFIGURATION",
+  "gen_readonly_verifier_policy.py::D9_ALL_ACTIONS": "NON_SECURITY_CONFIGURATION",
+  "gen_readonly_verifier_policy.py::D9_TASK_ROLE_ARNS": "NON_SECURITY_CONFIGURATION",
   "gen_readonly_verifier_policy.py::TARGET_ROLE_ARNS": "NON_SECURITY_CONFIGURATION",
   "gen_role_bootstrap_policy.py::CREATE_ACTIONS": "NON_SECURITY_CONFIGURATION",
   "gen_role_bootstrap_policy.py::FORBIDDEN": "NON_SECURITY_CONFIGURATION",
@@ -711,6 +716,9 @@
   "gen_operator_policies.py::TEMP_SCOPED_CAPABILITIES": "BH-A1a: SECURITY_CRITICAL_DERIVED (derived). carves exceptions OUT of the FORBIDDEN deny (derived from must_not_contract); adding a member REMOVES that action from the deny \u2192 widens. Verified by emitted-policy correspondence:",
   "gen_readonly_verifier_policy.py::AUDIT_READS": "BH-A1a: SECURITY_CRITICAL_SOURCE (allow). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.req",
   "gen_readonly_verifier_policy.py::CALLER_READS": "BH-A1a: SECURITY_CRITICAL_SOURCE (allow). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.req",
+  "gen_readonly_verifier_policy.py::D9_BOUNDARY_READS": "P7A D-9 readback verifier 2026-11-29 (local draft, not yet independently reviewed; no review record): SECURITY_CRITICAL_SOURCE (allow). the two reads of the reviewed permissions-boundary policy (iam:GetPolicy, iam:GetPolicyVersion) the D-9 readback verifier takes to prove the live default version by digest. adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production))",
+  "gen_readonly_verifier_policy.py::D9_ROLE_READS": "P7A D-9 readback verifier 2026-11-29 (local draft, not yet independently reviewed; no review record): SECURITY_CRITICAL_SOURCE (allow). the four role reads (inline policy names and documents, attached policies, the role and its boundary) the D-9 readback verifier takes on the API and worker task roles. adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production))",
+  "gen_readonly_verifier_policy.py::D9_SIMULATION_READS": "P7A D-9 readback verifier 2026-11-29 (local draft, not yet independently reviewed; no review record): SECURITY_CRITICAL_SOURCE (allow). iam:SimulatePrincipalPolicy, the D-9 permission check on the API and worker task roles; Read-level, but it discloses the simulated role's permissions, so the emitted statement is scoped to the two exact role ARNs and fenced by a never-expiring NotResource Deny (both pinned by tests/test_d9_readback_verifier_policy.py). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production))",
   "gen_readonly_verifier_policy.py::IAM_READS": "BH-A1a: SECURITY_CRITICAL_SOURCE (allow). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.req",
   "gen_readonly_verifier_policy.py::IAM_STAR_READS": "BH-A1a: SECURITY_CRITICAL_SOURCE (allow). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.req",
   "gen_readonly_verifier_policy.py::IDENTITY_CENTRE_READS": "BH-A1a: SECURITY_CRITICAL_SOURCE (allow). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.req",
@@ -1420,6 +1428,78 @@
    "expected_authority": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
    "observed_authority": "emitted Allow actions of gen_readonly_verifier_policy.py::readonly_verifier_policy()",
    "independence": "adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)); expected root != the source list",
+   "comparison": "REQUIRED_SUBSET",
+   "positive_presence": "INVALID_EMPTY",
+   "widen_on_add": true,
+   "widen_on_remove": false,
+   "bh_b": {
+    "resolver": "emitted_policy",
+    "effect": "Allow",
+    "spec_needed": true,
+    "independent_ceiling": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
+    "complexity": "MEDIUM"
+   }
+  },
+  "gen_readonly_verifier_policy.py::D9_BOUNDARY_READS": {
+   "cls": "SECURITY_CRITICAL_SOURCE",
+   "kind": "allow",
+   "generator": "gen_readonly_verifier_policy.py::d9_readback_verifier_policy",
+   "emitted": {
+    "effect": "Allow",
+    "sid": "D9VerifierBoundaryPolicyReadsExact"
+   },
+   "oracle_family": "AUTHORED_CONTRACT",
+   "expected_authority": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
+   "observed_authority": "emitted Allow actions of gen_readonly_verifier_policy.py::d9_readback_verifier_policy()",
+   "independence": "P7A D-9 readback verifier 2026-11-29 (local draft, not yet independently reviewed; no review record). Allow source of the separate d9_readback_verifier_policy() document: the two reads of the reviewed permissions-boundary policy (iam:GetPolicy, iam:GetPolicyVersion) the D-9 readback verifier takes to prove the live default version by digest. adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)); expected root != the source list",
+   "comparison": "REQUIRED_SUBSET",
+   "positive_presence": "INVALID_EMPTY",
+   "widen_on_add": true,
+   "widen_on_remove": false,
+   "bh_b": {
+    "resolver": "emitted_policy",
+    "effect": "Allow",
+    "spec_needed": true,
+    "independent_ceiling": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
+    "complexity": "MEDIUM"
+   }
+  },
+  "gen_readonly_verifier_policy.py::D9_ROLE_READS": {
+   "cls": "SECURITY_CRITICAL_SOURCE",
+   "kind": "allow",
+   "generator": "gen_readonly_verifier_policy.py::d9_readback_verifier_policy",
+   "emitted": {
+    "effect": "Allow",
+    "sid": "D9VerifierTaskRoleReadsExact"
+   },
+   "oracle_family": "AUTHORED_CONTRACT",
+   "expected_authority": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
+   "observed_authority": "emitted Allow actions of gen_readonly_verifier_policy.py::d9_readback_verifier_policy()",
+   "independence": "P7A D-9 readback verifier 2026-11-29 (local draft, not yet independently reviewed; no review record). Allow source of the separate d9_readback_verifier_policy() document: the four role reads (inline policy names and documents, attached policies, the role and its boundary) the D-9 readback verifier takes on the API and worker task roles. adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)); expected root != the source list",
+   "comparison": "REQUIRED_SUBSET",
+   "positive_presence": "INVALID_EMPTY",
+   "widen_on_add": true,
+   "widen_on_remove": false,
+   "bh_b": {
+    "resolver": "emitted_policy",
+    "effect": "Allow",
+    "spec_needed": true,
+    "independent_ceiling": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
+    "complexity": "MEDIUM"
+   }
+  },
+  "gen_readonly_verifier_policy.py::D9_SIMULATION_READS": {
+   "cls": "SECURITY_CRITICAL_SOURCE",
+   "kind": "allow",
+   "generator": "gen_readonly_verifier_policy.py::d9_readback_verifier_policy",
+   "emitted": {
+    "effect": "Allow",
+    "sid": "D9VerifierSimulateTaskRolesExact"
+   },
+   "oracle_family": "AUTHORED_CONTRACT",
+   "expected_authority": "tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)",
+   "observed_authority": "emitted Allow actions of gen_readonly_verifier_policy.py::d9_readback_verifier_policy()",
+   "independence": "P7A D-9 readback verifier 2026-11-29 (local draft, not yet independently reviewed; no review record). Allow source of the separate d9_readback_verifier_policy() document: iam:SimulatePrincipalPolicy, the D-9 permission check on the API and worker task roles; Read-level, but it discloses the simulated role's permissions, so the emitted statement is scoped to the two exact role ARNs and fenced by a never-expiring NotResource Deny (both pinned by tests/test_d9_readback_verifier_policy.py). adding a member widens this principal's granted privilege; the widening is caught by the INDEPENDENT ceiling (tests/fixtures/readonly-verifier-ceiling.json via verifier_ceiling.require_within_ceiling (authored from purpose; shares no ancestor with the Allow/Deny lists \u2014 already enforced in production)); expected root != the source list",
    "comparison": "REQUIRED_SUBSET",
    "positive_presence": "INVALID_EMPTY",
    "widen_on_add": true,
