@@ -1,6 +1,7 @@
 """P7A D-9 readback (2026-11-29): the SEPARATE, EXPIRING D-9 readback verifier document.
 
-LOCAL DRAFT, NOT YET INDEPENDENTLY REVIEWED. Repository delivery only: nothing here creates a
+REV-2026-11-29-P7A-D9-READBACK-VERIFIER: independent review r1 and carry r2 (offline, synthetic tier).
+Repository delivery only: nothing here creates a
 permission set, provisions, or calls AWS.
 
 The combined KMS + D-9 apply is read back by a verifier and never by the apply principal. The
