@@ -77,6 +77,10 @@ resource "aws_db_parameter_group" "this" {
   parameter {
     name  = "rds.force_ssl"
     value = "1"
+    # The service reports this apply method for the parameter. Without it the
+    # provider's default ("immediate") makes every plan propose an in-place
+    # update of the parameter group that changes no setting.
+    apply_method = "pending-reboot"
   }
 
   tags = {

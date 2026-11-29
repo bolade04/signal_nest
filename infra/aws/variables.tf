@@ -300,6 +300,17 @@ variable "redis_engine_version" {
   }
 }
 
+variable "redis_snapshot_retention_limit" {
+  description = "Days to retain automatic Redis snapshots for the staging ElastiCache replication group (passed to the data_cache module's snapshot_retention_limit; 0 disables automatic snapshots). Defaults to 1, the module's own default, so the root plans the same value as before unless a git-ignored *.tfvars sets another. Range 0-35."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.redis_snapshot_retention_limit == floor(var.redis_snapshot_retention_limit) && var.redis_snapshot_retention_limit >= 0 && var.redis_snapshot_retention_limit <= 35
+    error_message = "redis_snapshot_retention_limit must be an integer from 0 through 35."
+  }
+}
+
 # Staging operating WINDOW (budget-fit design; docs/operations/staging-window.md).
 # The sealed September 2026 attestation shows the always-on foundation alone
 # (NAT gateway, ALB, ElastiCache, their public IPv4 addresses) billing ~5× the

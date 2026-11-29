@@ -51,6 +51,24 @@ def test_the_root_wires_the_window_to_nat_alb_and_cache():
     assert re.search(r"enabled\s*=\s*var\.staging_window_active", cache), "data_cache.enabled must follow the window"
 
 
+def test_the_root_passes_redis_snapshot_retention_to_the_cache_module_with_the_module_default():
+    # The replication group is a module resource, not addressable from a root `tofu test` run
+    # (infra/aws/input_boundary.tftest.hcl); the wiring itself is pinned here. Without the
+    # pass-through a var-file cannot state the retention the live group carries, and every
+    # full plan proposes an update of it.
+    cache = _block(MAIN, 'module "data_cache"')
+    assert re.search(r"^\s*snapshot_retention_limit\s*=\s*var\.redis_snapshot_retention_limit\s*$", cache, re.M), (
+        "data_cache.snapshot_retention_limit must be the root input")
+    root = _block(VARIABLES, 'variable "redis_snapshot_retention_limit"')
+    module = _block((INFRA / "modules" / "data_cache" / "variables.tf").read_text(encoding="utf-8"),
+                    'variable "snapshot_retention_limit"')
+    for block in (root, module):
+        assert re.search(r"^\s*type\s*=\s*number\s*$", block, re.M)
+        assert re.search(r"^\s*default\s*=\s*1\s*$", block, re.M), "root and module default must both stay 1"
+        assert block.count("validation {") == 1 and ">= 0" in block and "<= 35" in block, "the 0-35 integer rule"
+    assert "var.redis_snapshot_retention_limit == floor(var.redis_snapshot_retention_limit)" in root
+
+
 def test_the_window_does_not_reach_data_or_identity_modules():
     for name in ("data_sql", "secrets", "iam", "storage", "registry", "edge", "cost", "observability", "revision_reader"):
         block = _block(MAIN, f'module "{name}"')

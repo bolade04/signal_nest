@@ -70,7 +70,8 @@ subnets are private, span ≥2 AZs, or exist in the selected account/Region.
   failover + ≥2 nodes, so an invalid combination cannot be applied.
 - **Backups:** `snapshot_retention_limit` default `1` (Redis is a cache / queue-coordination
   store, not the system of record — PostgreSQL is — so minimal retention is acceptable; `0`
-  disables automatic snapshots).
+  disables automatic snapshots). The staging root passes its `redis_snapshot_retention_limit`
+  input (same default and range) to this setting.
 - **KMS:** `kms_key_id` nullable, default `null` → the AWS-managed ElastiCache key. A
   caller-supplied key needs a compatible Region/key-state/policy/grants this isolated module
   cannot validate, and the at-rest KMS choice is **fixed at creation** (not an in-place

@@ -259,3 +259,31 @@ run "open_window_plans_the_api_alias_named_api_fqdn" {
     error_message = "opening the window must not change the web edge"
   }
 }
+
+# --- redis_snapshot_retention_limit: a root input, default 1, passed to data_cache --------
+# The replication group is a module resource and not addressable from a root run: these runs
+# prove the root DECLARES the input, plans with it, and rejects an out-of-range value. That the
+# value reaches the resource is proven by live_reconciliation.tftest.hcl (module-targeted); the
+# root's module argument and the default of 1 are pinned textually by tests/test_staging_window.py.
+run "redis_snapshot_retention_of_zero_is_accepted_at_the_root" {
+  command = plan
+
+  variables {
+    redis_snapshot_retention_limit = 0
+  }
+
+  assert {
+    condition     = var.redis_snapshot_retention_limit == 0
+    error_message = "the root must accept redis_snapshot_retention_limit = 0 (automatic snapshots disabled)"
+  }
+}
+
+run "redis_snapshot_retention_above_the_service_range_is_rejected" {
+  command = plan
+
+  variables {
+    redis_snapshot_retention_limit = 36
+  }
+
+  expect_failures = [var.redis_snapshot_retention_limit]
+}
