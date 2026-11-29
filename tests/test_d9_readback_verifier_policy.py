@@ -504,6 +504,29 @@ def test_the_generator_refuses_one_role_named_twice(monkeypatch):
         rv.d9_readback_verifier_policy(EXPIRY, issuance=ISSUANCE)
 
 
+@pytest.mark.parametrize("pair", [
+    [OTHER_MODULE_ROLES[0], OTHER_MODULE_ROLES[1]],
+    [API_TASK, OTHER_MODULE_ROLES[0]],
+    [WORKER_TASK, API_TASK],
+    [API_TASK, _ROLE + "aws-reserved/sso.amazonaws.com/AWSReservedSSO_AdministratorAccess_0123456789abcdef"],
+    [API_TASK.replace(identity.ACCOUNT, "999988887777"), WORKER_TASK.replace(identity.ACCOUNT, "999988887777")],
+    [API_TASK.replace(":role/", ":user/"), WORKER_TASK.replace(":role/", ":group/")],
+], ids=["two-other-module-roles", "one-task-role-and-another-role", "reordered",
+        "task-role-and-reserved-role", "other-account", "user-and-group"])
+def test_the_generator_refuses_two_exact_principals_that_are_not_the_two_task_roles(monkeypatch, pair):
+    assert len(set(pair)) == 2 and not any("*" in arn or "?" in arn for arn in pair)
+    monkeypatch.setattr(rv, "D9_TASK_ROLE_ARNS", pair)
+    with pytest.raises(ValueError, match="exactly two exact role ARNs"):
+        rv.d9_readback_verifier_policy(EXPIRY, issuance=ISSUANCE)
+
+
+def test_the_statements_are_built_from_the_pair_derived_inside_the_generator():
+    by_sid = _by_sid(policy())
+    for sid in ("D9VerifierTaskRoleReadsExact", "D9VerifierSimulateTaskRolesExact"):
+        assert by_sid[sid]["Resource"] == [API_TASK, WORKER_TASK], sid
+    assert by_sid["D9VerifierDenySimulationOutsideTaskRoles"]["NotResource"] == [API_TASK, WORKER_TASK]
+
+
 def test_the_generator_refuses_a_role_name_the_identity_module_does_not_manage(monkeypatch):
     monkeypatch.setattr(rv, "D9_API_TASK_ROLE_NAME", "signalnest-staging-api-task-renamed")
     with pytest.raises(ValueError, match="not a module role"):

@@ -341,6 +341,17 @@ def d9_readback_verifier_policy(expiry: str, *, issuance: str | None = None) -> 
                                                for arn in D9_TASK_ROLE_ARNS):
         raise ValueError("the D-9 readback verifier is scoped to exactly two exact role ARNs; "
                          f"got {D9_TASK_ROLE_ARNS!r}")
+    # The scope is these two roles, not merely "two exact ARNs". The pair is derived here from
+    # the identity module and the statements below are built from this local value, so a module
+    # list naming two other principals (other module roles, a reserved role, another account, a
+    # user or a group) stops generation instead of moving the simulation scope.
+    api_task_arn = identity.iam_role_arn(f"{identity.PREFIX}-api-task")
+    worker_task_arn = identity.iam_role_arn(f"{identity.PREFIX}-worker-task")
+    task_role_arns = [api_task_arn, worker_task_arn]
+    if list(D9_TASK_ROLE_ARNS) != task_role_arns:
+        raise ValueError("the D-9 readback verifier is scoped to exactly two exact role ARNs, "
+                         "the API task role and the worker task role; "
+                         f"got {D9_TASK_ROLE_ARNS!r}")
 
     offenders = {}
     for action in D9_ALL_ACTIONS:
@@ -372,7 +383,7 @@ def d9_readback_verifier_policy(expiry: str, *, issuance: str | None = None) -> 
                 "Sid": "D9VerifierTaskRoleReadsExact",
                 "Effect": "Allow",
                 "Action": sorted(D9_ROLE_READS),
-                "Resource": list(D9_TASK_ROLE_ARNS),
+                "Resource": list(task_role_arns),
                 "Condition": expiring(),
             },
             {
@@ -386,7 +397,7 @@ def d9_readback_verifier_policy(expiry: str, *, issuance: str | None = None) -> 
                 "Sid": "D9VerifierSimulateTaskRolesExact",
                 "Effect": "Allow",
                 "Action": sorted(D9_SIMULATION_READS),
-                "Resource": list(D9_TASK_ROLE_ARNS),
+                "Resource": list(task_role_arns),
                 "Condition": expiring(),
             },
             {
@@ -404,7 +415,7 @@ def d9_readback_verifier_policy(expiry: str, *, issuance: str | None = None) -> 
                 "Sid": "D9VerifierDenySimulationOutsideTaskRoles",
                 "Effect": "Deny",
                 "Action": sorted(D9_SIMULATION_READS),
-                "NotResource": list(D9_TASK_ROLE_ARNS),
+                "NotResource": list(task_role_arns),
             },
             {
                 # PERMANENT, and DEFENCE IN DEPTH ONLY, exactly as in the document above: the
