@@ -45,6 +45,30 @@ Usage:
     closed — an expiry travelling without the issuance that bounds it. `--issuance` defaults to
     the authoritative constant when omitted, but the documented form passes both, because a
     reader copying this line should see the pair travel together.
+
+A SECOND, SEPARATE DOCUMENT: THE D-9 READBACK VERIFIER (`--emit d9-readback`). The combined KMS +
+D-9 apply is read back by a verifier and never by the apply principal. That readback needs three
+reads the role-bootstrap document above does not hold: iam:SimulatePrincipalPolicy on the API and
+worker task roles, and iam:GetPolicy / iam:GetPolicyVersion on the reviewed permissions boundary.
+They are NOT added to the document above. That document belongs to the role-bootstrap lifecycle
+and its permission set; this one is its own permission set, its own expiring window and its own
+canonical hash, and it carries only what that readback needs:
+
+    sts:GetCallerIdentity                    am I the verifier and not the apply principal
+    iam:ListRolePolicies, iam:GetRolePolicy,
+    iam:ListAttachedRolePolicies, iam:GetRole     on exactly the two task roles
+    iam:GetPolicy, iam:GetPolicyVersion           on exactly the reviewed boundary policy
+    iam:SimulatePrincipalPolicy                   on exactly the two task roles
+    cloudtrail:LookupEvents                       the audit record of the apply
+
+It holds no iam:SimulateCustomPolicy and no iam:GetContextKeysForPrincipalPolicy: the verifier
+passes the boundary document it has just read back and proven by digest as the simulation's
+permissions-boundary input, on a principal simulation of the two roles.
+
+    python3 scripts/gen_readonly_verifier_policy.py --emit d9-readback \
+        --issuance <ISSUANCE_UTC> --expiry <EXPIRY_UTC> [--json]
+
+    Without `--emit` the invocation above is unchanged and prints the role-bootstrap document.
 """
 
 from __future__ import annotations
@@ -146,6 +170,44 @@ RESERVED_SSO_ROLE_GLOB_REGION_COMPAT = (
     f"sso.amazonaws.com/{identity.REGION}/AWSReservedSSO_*")
 
 REGION_CONDITION = {"StringEquals": {"aws:RequestedRegion": identity.REGION}}
+
+# ---------------------------------------------------------------------------------------------
+# THE D-9 READBACK VERIFIER — a second document. Nothing above this line is changed by it.
+#
+# Proposed name, 28 characters (the Identity Center cap is 32, see PERMISSION_SET_NAME above). The
+# name is the operator's to confirm at provisioning; nothing in the document depends on it.
+D9_PERMISSION_SET_NAME = "SignalNestD9ReadbackROVerify"
+
+# The four role reads the readback takes on the two task roles. Each is also in IAM_READS above;
+# they are restated because this document is scoped to two roles, not to the eight plus the
+# reserved roles, and iam:ListRoleTags answers no readback question.
+D9_ROLE_READS = {
+    "iam:ListRolePolicies": "are the inline policy names exactly the expected set",
+    "iam:GetRolePolicy": "does each inline document match the approved digest",
+    "iam:ListAttachedRolePolicies": "is any managed policy attached to the role",
+    "iam:GetRole": "does the role carry the reviewed permissions boundary",
+}
+# The boundary's live default version, proven by digest before it is passed to the simulation.
+# iam:GetPolicyVersion is authorized on the POLICY ARN (IAM has no per-version resource).
+D9_BOUNDARY_READS = {
+    "iam:GetPolicy": "which version of the boundary policy is the default",
+    "iam:GetPolicyVersion": "does the live default version match the reviewed render",
+}
+# Read-level: it returns AWS's evaluation of the simulated role's policies and changes nothing.
+# It DISCLOSES that role's permissions, which is why it is granted on two exact roles and fenced
+# off every other principal by a Deny that does not expire.
+D9_SIMULATION_READS = {
+    "iam:SimulatePrincipalPolicy": "does AWS allow the D-9 actions to the role, and nothing wider",
+}
+D9_ALL_ACTIONS = sorted({*CALLER_READS, *D9_ROLE_READS, *D9_BOUNDARY_READS,
+                         *D9_SIMULATION_READS, *AUDIT_READS})
+
+# Exactly the API task role and the worker task role, by the identity module's own names. Not the
+# eight module roles, not a prefix, not a wildcard.
+D9_API_TASK_ROLE_NAME = f"{identity.PREFIX}-api-task"
+D9_WORKER_TASK_ROLE_NAME = f"{identity.PREFIX}-worker-task"
+D9_TASK_ROLE_ARNS = [identity.iam_role_arn(n)
+                     for n in (D9_API_TASK_ROLE_NAME, D9_WORKER_TASK_ROLE_NAME)]
 
 
 def readonly_verifier_policy(expiry: str, *, issuance: str | None = None) -> dict:
@@ -250,6 +312,129 @@ def readonly_verifier_policy(expiry: str, *, issuance: str | None = None) -> dic
     return document
 
 
+def d9_readback_verifier_policy(expiry: str, *, issuance: str | None = None) -> dict:
+    """The D-9 readback verifier's document. Reads expire; the two Denies do not.
+
+    A separate document from `readonly_verifier_policy`, which this function neither calls nor
+    changes. It is held to the same three controls: the authorized window, the fail-closed
+    classification of every action, and the independently authored ceiling.
+    """
+    import expiry_authorization
+
+    # The same purpose as the role-bootstrap verifier: the purpose selects the bound on a
+    # temporary read-only verifier's window, and this is one.
+    expiry_authorization.authorize(
+        issuance=issuance if issuance is not None else expiry_authorization.ACTIVE_ISSUANCE_UTC,
+        expiry=expiry, purpose="readonly_verifier")
+
+    if not expiry or "<" in expiry:
+        raise ValueError(f"refusing to stamp a placeholder expiry: {expiry!r}")
+
+    # The two roles must be roles the composition manages, under the names the identity module
+    # gives them. A rename there must stop generation here, not silently grant a simulation on a
+    # role name nothing owns.
+    for name in (D9_API_TASK_ROLE_NAME, D9_WORKER_TASK_ROLE_NAME):
+        if name not in identity.MODULE_IAM_ROLE_NAMES:
+            raise ValueError(f"{name!r} is not a module role in signalnest_identity; the D-9 "
+                             "readback verifier is scoped to the API and worker task roles")
+    if len(set(D9_TASK_ROLE_ARNS)) != 2 or any("*" in arn or "?" in arn
+                                               for arn in D9_TASK_ROLE_ARNS):
+        raise ValueError("the D-9 readback verifier is scoped to exactly two exact role ARNs; "
+                         f"got {D9_TASK_ROLE_ARNS!r}")
+    # The scope is these two roles, not merely "two exact ARNs". The pair is derived here from
+    # the identity module and the statements below are built from this local value, so a module
+    # list naming two other principals (other module roles, a reserved role, another account, a
+    # user or a group) stops generation instead of moving the simulation scope.
+    api_task_arn = identity.iam_role_arn(f"{identity.PREFIX}-api-task")
+    worker_task_arn = identity.iam_role_arn(f"{identity.PREFIX}-worker-task")
+    task_role_arns = [api_task_arn, worker_task_arn]
+    if list(D9_TASK_ROLE_ARNS) != task_role_arns:
+        raise ValueError("the D-9 readback verifier is scoped to exactly two exact role ARNs, "
+                         "the API task role and the worker task role; "
+                         f"got {D9_TASK_ROLE_ARNS!r}")
+
+    offenders = {}
+    for action in D9_ALL_ACTIONS:
+        result = action_classifier.classify(action)
+        if not result["is_read_only"]:
+            offenders[action] = result["categories"]
+    if offenders:
+        raise ValueError(
+            "the D-9 readback verifier was given non-read actions: "
+            + ", ".join(f"{a} {cats}" for a, cats in sorted(offenders.items())))
+
+    def expiring(extra: dict | None = None) -> dict:
+        condition = {"DateLessThan": {"aws:CurrentTime": expiry}}
+        for key, value in (extra or {}).items():
+            condition.setdefault(key, {}).update(value)
+        return condition
+
+    document = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "D9VerifierCallerIdentity",
+                "Effect": "Allow",
+                "Action": sorted(CALLER_READS),
+                "Resource": "*",
+                "Condition": expiring(),
+            },
+            {
+                "Sid": "D9VerifierTaskRoleReadsExact",
+                "Effect": "Allow",
+                "Action": sorted(D9_ROLE_READS),
+                "Resource": list(task_role_arns),
+                "Condition": expiring(),
+            },
+            {
+                "Sid": "D9VerifierBoundaryPolicyReadsExact",
+                "Effect": "Allow",
+                "Action": sorted(D9_BOUNDARY_READS),
+                "Resource": identity.BOUNDARY_POLICY_ARN,
+                "Condition": expiring(),
+            },
+            {
+                "Sid": "D9VerifierSimulateTaskRolesExact",
+                "Effect": "Allow",
+                "Action": sorted(D9_SIMULATION_READS),
+                "Resource": list(task_role_arns),
+                "Condition": expiring(),
+            },
+            {
+                # cloudtrail:LookupEvents is not resource-scopable (as in the document above).
+                "Sid": "D9VerifierAuditLookupStar",
+                "Effect": "Allow",
+                "Action": sorted(AUDIT_READS),
+                "Resource": "*",
+                "Condition": expiring(REGION_CONDITION),
+            },
+            {
+                # PERMANENT. The simulation is fenced to the two task roles whatever else is ever
+                # attached to this permission set: a simulation of any other principal is an
+                # explicit Deny, not merely something this document does not grant.
+                "Sid": "D9VerifierDenySimulationOutsideTaskRoles",
+                "Effect": "Deny",
+                "Action": sorted(D9_SIMULATION_READS),
+                "NotResource": list(task_role_arns),
+            },
+            {
+                # PERMANENT, and DEFENCE IN DEPTH ONLY, exactly as in the document above: the
+                # NotAction is computed from this document's own Allow sets. The decisive check
+                # is the independently authored ceiling enforced below.
+                "Sid": "D9VerifierDenyEveryMutation",
+                "Effect": "Deny",
+                "NotAction": D9_ALL_ACTIONS,
+                "Resource": "*",
+            },
+        ],
+    }
+
+    import verifier_ceiling
+
+    verifier_ceiling.require_within_ceiling(document)
+    return document
+
+
 def canonical(policy: dict) -> str:
     return json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
@@ -267,13 +452,23 @@ def main() -> int:
     parser.add_argument("--issuance", default=None,
                         help="ISO-8601 UTC issuance; defaults to the reviewed active pair")
     parser.add_argument("--json", action="store_true")
+    # The default is the role-bootstrap document, so the invocation that existed before the
+    # second document was added prints exactly what it printed before.
+    parser.add_argument("--emit", choices=["role-bootstrap", "d9-readback"],
+                        default="role-bootstrap",
+                        help="which verifier document to generate (default: role-bootstrap)")
     args = parser.parse_args()
-    policy = readonly_verifier_policy(args.expiry, issuance=args.issuance)
+    if args.emit == "d9-readback":
+        policy = d9_readback_verifier_policy(args.expiry, issuance=args.issuance)
+        name, actions = D9_PERMISSION_SET_NAME, D9_ALL_ACTIONS
+    else:
+        policy = readonly_verifier_policy(args.expiry, issuance=args.issuance)
+        name, actions = PERMISSION_SET_NAME, ALL_ACTIONS
     if args.json:
         print(json.dumps(policy, indent=2, ensure_ascii=True))
     else:
-        print(f"  permission set : {PERMISSION_SET_NAME}")
-        print(f"  actions        : {len(ALL_ACTIONS)} (all reads)")
+        print(f"  permission set : {name}")
+        print(f"  actions        : {len(actions)} (all reads)")
         print(f"  canonical hash : {policy_hash(policy)}")
         print("READONLY VERIFIER POLICY: generated")
     return 0

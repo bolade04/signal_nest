@@ -496,6 +496,8 @@ def reviewed_policy_actions() -> dict:
         "boundary": gb.boundary_policy(),
         "boundary_bootstrap": boot.bootstrap_operator_policy(expiry),
         "readonly_verifier": rv.readonly_verifier_policy(expiry),
+        # P7A D-9 readback (2026-11-29): the separate D-9 readback verifier document.
+        "d9_readback_verifier": rv.d9_readback_verifier_policy(expiry),
         # P6-W0-TRANSITION: the window principal's EFFECTIVE policy (inline + both customer managed).
         "window_transition": gen.window_transition_effective_policy(expiry, WINDOW_API_FQDN),
         # P6-CI-6 K0-2: the key-apply principal's EFFECTIVE policy (inline + both customer managed).

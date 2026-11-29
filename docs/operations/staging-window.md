@@ -279,7 +279,7 @@ requires its one false assertion to FAIL `tofu test`. Each module carries the ro
 `check_toolchain_integrity.py::EXPECTED_CACHE_ROOTS` collection under ledger record `REV-2026-10-01-P6-STAGING-WINDOW-CI-CACHE-ROOTS`:
 classified by the post-init step (expected version, binary provenance), not exempted. `tests/test_window_module_ci.py` pins the wiring
 hermetically; `scripts/failure_propagation.py` and `scripts/ci_invocation_model.py` grade the step shells. The ROOT has its own graded step since
-2026-10-01, `root_boundary_tests` (`infra/aws/input_boundary.tftest.hcl`, 7 runs, `tofu init -backend=false` so the committed S3 backend is never
+2026-10-01, `root_boundary_tests` (`infra/aws/input_boundary.tftest.hcl`, 7 runs — 9 since the two `redis_snapshot_retention_limit` input runs were added —, `tofu init -backend=false` so the committed S3 backend is never
 initialised; fully mocked — sibling-module validations need ARN-shaped mock defaults and the network module is overridden as a whole for distinct
 subnet ids): `monthly_budget_limit` 20 accepted, 21 and 200 rejected; `api_fqdn == web_fqdn` rejected case-insensitively; a malformed `api_fqdn`
 rejected; closed window → no ALB and no alias record while the web edge persists; open window → the alias record named `api_fqdn`. Each new

@@ -39,7 +39,8 @@ MODULES = {"alb": 3, "data_cache": 2, "network": 2}
 # alias record — `tofu test` runs every *.tftest.hcl in the module directory), and a ROOT suite
 # proves what only the root can (budget bound, api_fqdn/web_fqdn collision, alias wiring).
 EXTRA_SUITES = {"alb": {"api_alias.tftest.hcl": 6}}
-ROOT_SUITE = ("input_boundary.tftest.hcl", 7)
+# 9 = the original 7 + the two redis_snapshot_retention_limit input runs (accepted / out of range).
+ROOT_SUITE = ("input_boundary.tftest.hcl", 9)
 ROOT_STEP = "root_boundary_tests"
 SUITE_STEPS = {m: f"window_tests_{m}" for m in MODULES}
 NEGATIVE_STEP = "window_negative_control"

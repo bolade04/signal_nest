@@ -16,7 +16,7 @@ database exists, and **no AWS account has been contacted** (see §7)~~ *(struck 
 | --- | --- |
 | `aws_db_subnet_group` | Places the instance in the supplied private subnets |
 | `aws_security_group` | RDS SG, **owned here, created with zero rules** |
-| `aws_db_parameter_group` | Family `postgres<major>`; sets **only** `rds.force_ssl = "1"` |
+| `aws_db_parameter_group` | Family `postgres<major>`; sets **only** `rds.force_ssl = "1"` (with `apply_method = "pending-reboot"`) |
 | `aws_db_instance` | Private, encrypted RDS PostgreSQL instance |
 
 No password generator, Secrets Manager secret/version, IAM resource, KMS key,
@@ -66,7 +66,10 @@ remains an **unresolved deployment/database-bootstrap dependency** for `full` mo
 ## 7. Security, credential, and TLS boundaries
 - **Not publicly accessible** (`publicly_accessible = false`); private subnets only.
 - **Encrypted at rest** (`storage_encrypted = true`, gp3). TLS in transit is **enforced**
-  by the parameter group (`rds.force_ssl = "1"`).
+  by the parameter group (`rds.force_ssl = "1"`). The block states
+  `apply_method = "pending-reboot"` because that is the method the service reports for this
+  parameter; with none stated the provider plans `immediate`, and every plan then proposes an
+  in-place update of the parameter group that changes no setting.
 - **Master password is RDS-managed** (`manage_master_user_password = true`): RDS
   generates and stores it in an RDS-owned Secrets Manager secret. There is **no**
   password variable/local/`random_password`/secret-version/password output, and the

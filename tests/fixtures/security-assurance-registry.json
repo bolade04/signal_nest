@@ -495,6 +495,27 @@
    "control": "exclusion",
    "subtype": "D2"
   },
+  "gen_readonly_verifier_policy.py::D9_BOUNDARY_READS": {
+   "assurance_kind": "EXCLUSION_POLICY_ASSURANCE",
+   "ceiling_owner": "readonly-verifier-ceiling.json#/permitted_actions",
+   "ceiling_relation": "SUBSET_OF_CEILING",
+   "control": "exclusion",
+   "subtype": "D2"
+  },
+  "gen_readonly_verifier_policy.py::D9_ROLE_READS": {
+   "assurance_kind": "EXCLUSION_POLICY_ASSURANCE",
+   "ceiling_owner": "readonly-verifier-ceiling.json#/permitted_actions",
+   "ceiling_relation": "SUBSET_OF_CEILING",
+   "control": "exclusion",
+   "subtype": "D2"
+  },
+  "gen_readonly_verifier_policy.py::D9_SIMULATION_READS": {
+   "assurance_kind": "EXCLUSION_POLICY_ASSURANCE",
+   "ceiling_owner": "readonly-verifier-ceiling.json#/permitted_actions",
+   "ceiling_relation": "SUBSET_OF_CEILING",
+   "control": "exclusion",
+   "subtype": "D2"
+  },
   "gen_readonly_verifier_policy.py::IAM_READS": {
    "assurance_kind": "EXCLUSION_POLICY_ASSURANCE",
    "ceiling_owner": "readonly-verifier-ceiling.json#/permitted_actions",

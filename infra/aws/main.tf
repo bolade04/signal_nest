@@ -203,6 +203,9 @@ module "data_cache" {
   vpc_id             = module.network.vpc_id
   private_subnet_ids = module.network.private_subnet_ids
   engine_version     = var.redis_engine_version
+  # Passed through so the operator's var-file can state the retention the
+  # replication group actually carries; the root default equals the module's (1).
+  snapshot_retention_limit = var.redis_snapshot_retention_limit
   # Windowed: the replication group exists only inside an open window (its
   # contents — queue, cache — are NOT preserved across windows); the subnet
   # group, parameter group and security group persist.

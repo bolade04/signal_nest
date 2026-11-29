@@ -114,7 +114,7 @@ def test_a1c_no_downward_reclassification():
 
 
 def test_a1a_and_a1b_non_regression():
-    assert len(CONTRACT["a1a_adjudication"]) == 41  # P6-CI-6 K0-2 2026-10-21 (REV-2026-10-21-P6-CI6-KEY-APPLY-CLOSURE): a1a +2; INFRA-9-B3 apply-identity: +2 (W0_APPLY_CLOSURE, W0_SCOPED_CAPABILITIES); P6-W0-TRANSITION 2026-10-02 (REV-2026-10-02-P6-W0-TRANSITION-PERMS): a1a +3
+    assert len(CONTRACT["a1a_adjudication"]) == 44  # P7A D-9 readback verifier 2026-11-29 (REV-2026-11-29-P7A-D9-READBACK-VERIFIER): a1a +3 (gen_readonly_verifier_policy D9_BOUNDARY_READS, D9_ROLE_READS, D9_SIMULATION_READS)  # P6-CI-6 K0-2 2026-10-21 (REV-2026-10-21-P6-CI6-KEY-APPLY-CLOSURE): a1a +2; INFRA-9-B3 apply-identity: +2 (W0_APPLY_CLOSURE, W0_SCOPED_CAPABILITIES); P6-W0-TRANSITION 2026-10-02 (REV-2026-10-02-P6-W0-TRANSITION-PERMS): a1a +3
     assert len(CONTRACT["a1b_adjudication"]) == 22
 
 
@@ -305,6 +305,6 @@ def test_battery_has_28_arms():
 # ---- consolidated A1 reconciliation ----
 def test_consolidated_a1_union_is_exactly_79():
     a1a = set(CONTRACT["a1a_adjudication"]); a1b = set(CONTRACT["a1b_adjudication"]); a1c = set(ADJ)
-    assert len(a1a) == 41 and len(a1b) == 22 and len(a1c) == 24  # P6-CI-6 O11 amendment 2026-10-23 (REV-2026-10-23-P6-CI6-O11-AMENDMENT): a1c +1 (_REQUIREMENT_AMENDMENT_RULINGS); P6-CI-6 K0-2 2026-10-21 (REV-2026-10-21-P6-CI6-KEY-APPLY-CLOSURE): a1a +2; INFRA-9-B3 apply-identity: +2 (W0_APPLY_CLOSURE, W0_SCOPED_CAPABILITIES); P6-W0-TRANSITION 2026-10-02 (REV-2026-10-02-P6-W0-TRANSITION-PERMS): a1a +3
+    assert len(a1a) == 44 and len(a1b) == 22 and len(a1c) == 24  # P7A D-9 readback verifier 2026-11-29 (REV-2026-11-29-P7A-D9-READBACK-VERIFIER): a1a +3 (gen_readonly_verifier_policy D9_BOUNDARY_READS, D9_ROLE_READS, D9_SIMULATION_READS)  # P6-CI-6 O11 amendment 2026-10-23 (REV-2026-10-23-P6-CI6-O11-AMENDMENT): a1c +1 (_REQUIREMENT_AMENDMENT_RULINGS); P6-CI-6 K0-2 2026-10-21 (REV-2026-10-21-P6-CI6-KEY-APPLY-CLOSURE): a1a +2; INFRA-9-B3 apply-identity: +2 (W0_APPLY_CLOSURE, W0_SCOPED_CAPABILITIES); P6-W0-TRANSITION 2026-10-02 (REV-2026-10-02-P6-W0-TRANSITION-PERMS): a1a +3
     assert a1a & a1b == set() and a1a & a1c == set() and a1b & a1c == set(), "no overlap between sub-gates"
-    assert len(a1a | a1b | a1c) == 87, "A1a ∪ A1b ∪ A1c must equal the full 87-member A1 scope"  # P6-CI-6 O11 amendment 2026-10-23 (REV-2026-10-23-P6-CI6-O11-AMENDMENT): 86+1  # P6-CI-6 K0-2 2026-10-21 (REV-2026-10-21-P6-CI6-KEY-APPLY-CLOSURE): 84+2; INFRA-9-B3 apply-identity: 79+2; P6-W0-TRANSITION 2026-10-02 (REV-2026-10-02-P6-W0-TRANSITION-PERMS): +3
+    assert len(a1a | a1b | a1c) == 90, "A1a ∪ A1b ∪ A1c must equal the full 90-member A1 scope"  # P7A D-9 readback verifier 2026-11-29 (REV-2026-11-29-P7A-D9-READBACK-VERIFIER): 87+3  # P6-CI-6 O11 amendment 2026-10-23 (REV-2026-10-23-P6-CI6-O11-AMENDMENT): 86+1  # P6-CI-6 K0-2 2026-10-21 (REV-2026-10-21-P6-CI6-KEY-APPLY-CLOSURE): 84+2; INFRA-9-B3 apply-identity: 79+2; P6-W0-TRANSITION 2026-10-02 (REV-2026-10-02-P6-W0-TRANSITION-PERMS): +3

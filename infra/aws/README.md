@@ -140,7 +140,7 @@ into `main.tf`** by the root-composition tranche, exactly along the locked §26.
 edges (no interface was changed to compose them). Required caller-supplied
 values (bucket name, DB/Redis engine versions, DB name/master username, image
 digests, LLM provider, alarm thresholds, budget limit/email) are root variables
-supplied via a git-ignored `*.tfvars` — none is committed, and the image digests
+supplied via a git-ignored `*.tfvars` (the optional `redis_snapshot_retention_limit`, default `1`, is passed to the `data_cache` module's `snapshot_retention_limit` the same way) — none is committed, and the image digests
 come only from the INFRA-5-authored publish workflow *(corrected 2026-10-09: the earlier text said they
 "cannot exist until" it is executed under INFRA-9 — images were pushed from 2026-07-27, see §12 item 1)*.
 The composed root carries a **`deploy_workload`** switch (INFRA-9 execution-path
@@ -176,7 +176,7 @@ it exposes `bucket_name`/`bucket_arn` for later wiring — the future `iam` modu
 ECS/root-composition tranche passes `bucket_name` to the application.
 The `data_sql` module declares exactly **four** resources — one private **RDS
 PostgreSQL** instance, its DB subnet group, an RDS security group **created with zero
-rules**, and a DB parameter group that sets only `rds.force_ssl = "1"` (TLS in transit).
+rules**, and a DB parameter group that sets only `rds.force_ssl = "1"` (TLS in transit; `apply_method = "pending-reboot"`, the method the service reports for it).
 The instance is not publicly accessible, is encrypted at rest (gp3), and uses
 **`manage_master_user_password = true`** so RDS generates and holds the master password
 in an RDS-managed Secrets Manager secret — **no password value or complete `DATABASE_URL`

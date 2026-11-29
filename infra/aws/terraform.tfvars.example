@@ -53,6 +53,7 @@ phase        = "4B-C"
 # db_name                   = "<initial-database-name>"
 # db_master_username        = "<master-username>"          # password is RDS-managed; never in tfvars
 # redis_engine_version      = "<redis-version, e.g. 7.1>"
+# redis_snapshot_retention_limit = 1                    # OPTIONAL (default 1, the data_cache module default); days of automatic Redis snapshots, range 0-35
 # api_image_digest          = "sha256:<64-hex-digest-of-verified-api-image>"     # exists only after INFRA-5
 # worker_image_digest       = "sha256:<64-hex-digest-of-verified-worker-image>"  # exists only after INFRA-5
 # llm_provider              = "<openai|anthropic>"                                # the operator's settled choice is recorded in docs/project-phase-6-plan.md P6-D04
