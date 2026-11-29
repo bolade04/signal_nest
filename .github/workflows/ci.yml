@@ -2266,7 +2266,7 @@ jobs:
       # The same step also runs cmk_remediation.tftest.hcl (P6-CI-6): module-targeted runs that
       # render the edge, observability and storage modules' customer-managed-key wiring.
       # The same step also runs data_sql_sg_contract.tftest.hcl (AL-1, PR #248: the applied RDS security-group description).
-      # Expected runs: 13 (7 + 4 + 2). Placed before toolchain_post so the cache it creates is classified.
+      # Expected runs: 18 (9 + 4 + 2 + 3). Placed before toolchain_post so the cache it creates is classified.
       - name: Root input-boundary and alias-wiring contract tests (offline, fully mocked provider)
         id: root_boundary_tests
         if: always()
