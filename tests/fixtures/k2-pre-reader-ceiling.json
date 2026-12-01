@@ -1,0 +1,73 @@
+{
+  "_purpose": "Authored ceiling for the K2 pre-check reader permission set (proposed name SignalNestK2PreCheckReader): a one-time, expiring, read-only set. This is the EXPECTED value; the document that scripts/gen_readonly_verifier_policy.py --emit k2-pre-reader generates is the OBSERVED value. AUTHORSHIP, stated plainly: this file was written from the purpose in _authority below, but by the same author as the --emit k2-pre-reader mode, in one sitting, and that author had read the reviewed render. It is therefore NOT independent of the mode in the sense the verifiers' ceiling claims for itself, and a reviewer should read it against the purpose rather than take its independence on trust.",
+  "_why_this_exists": "The reader holds five reads that neither verifier permission set holds: two on the staging CloudFront distribution and three on the application bucket. They are NOT added to readonly-verifier-ceiling.json. That file is the ceiling of the two verifier permission sets, and a ceiling shared between permission sets is the union of their purposes: it would permit each of them whatever any one of them needs. So this set is measured against its own ceiling, and the two verifier sets stay measured against theirs.",
+  "_authority": "Authored from what this permission set is FOR: one named person, independent of the holder of the key-apply permission set, confirms which principal they are signed in as, compares the one staging CloudFront distribution (the distribution as returned, and its tags) with the reviewed baseline, and reads three settings of the application bucket (its bucket policy, its versioning state and its Object Lock configuration), twice before one apply (the first run inside the window, and the run that counts) and once after it. That purpose admits one identity read, two reads of that one distribution and three configuration reads of that one bucket, and nothing else: no object, no listing, no other distribution or bucket, no IAM, no audit trail, and no change of any kind. It was written from that purpose and NOT generated from the generator's action lists, its Deny statements, any generated policy, the action classifier's output, or any candidate artifact. A change here is a reviewable diff against intent.",
+  "_classification": "NON_PRODUCTION_TEST_FIXTURE",
+
+  "permitted_actions": [
+    "cloudfront:GetDistribution",
+    "cloudfront:ListTagsForResource",
+    "s3:GetBucketObjectLockConfiguration",
+    "s3:GetBucketPolicy",
+    "s3:GetBucketVersioning",
+    "sts:GetCallerIdentity"
+  ],
+
+  "permitted_categories": [
+    "READ_ONLY",
+    "READ_ONLY_METADATA",
+    "READ_ONLY_CONFIGURATION"
+  ],
+
+  "forbidden_categories": [
+    "CREDENTIAL_RETURNING",
+    "TOKEN_RETURNING",
+    "SECRET_RETURNING",
+    "SENSITIVE_DATA_RETURNING",
+    "AUTHORITY_BEARING",
+    "MUTATING",
+    "EXECUTION_TRIGGERING",
+    "DESTRUCTIVE",
+    "UNKNOWN"
+  ],
+
+  "explicitly_forbidden_actions": {
+    "s3:GetObject": "returns application data; the reader reads three bucket settings and no object",
+    "s3:GetObjectVersion": "returns application data from a noncurrent version",
+    "s3:ListBucket": "lists object keys; the purpose needs no listing",
+    "s3:ListBucketVersions": "lists object versions; the purpose needs no listing",
+    "s3:PutObject": "writes application data",
+    "s3:DeleteObject": "destroys application data",
+    "s3:DeleteObjectVersion": "destroys application data permanently",
+    "s3:PutBucketPolicy": "changes a setting the reader exists to read",
+    "s3:DeleteBucketPolicy": "removes a setting the reader exists to read",
+    "s3:PutBucketVersioning": "changes a setting the reader exists to read",
+    "s3:PutBucketObjectLockConfiguration": "changes a setting the reader exists to read",
+    "cloudfront:UpdateDistribution": "changes the distribution the reader exists to compare",
+    "cloudfront:DeleteDistribution": "destroys the distribution the reader exists to compare",
+    "cloudfront:CreateInvalidation": "changes what the distribution serves",
+    "cloudfront:TagResource": "changes the tags the reader exists to compare",
+    "cloudfront:UntagResource": "changes the tags the reader exists to compare",
+    "sts:AssumeRole": "returns credentials for another principal",
+    "sts:GetSessionToken": "mints a session credential",
+    "sts:GetFederationToken": "mints a federated session credential",
+    "iam:PassRole": "delegates authority",
+    "kms:Decrypt": "returns plaintext of encrypted material",
+    "secretsmanager:GetSecretValue": "returns secret material"
+  },
+
+  "resource_rules": {
+    "actions_that_may_use_star": [
+      "sts:GetCallerIdentity"
+    ],
+    "_why": "sts:GetCallerIdentity takes no resource. Each of the other five reads is a read of ONE named resource, the one distribution or the one bucket, so a wildcard resource on any of them is a finding. WHAT THIS RULE CATCHES: the literal Resource \"*\" only. A partial wildcard inside an ARN (arn:aws:cloudfront::<account>:distribution/*) is not caught here; it is refused by the generator itself, which builds both ARNs from the identity module and rejects any value carrying * or ?.",
+    "wildcard_service_actions_forbidden": true,
+    "_wildcard_note": "A service wildcard such as s3:* or cloudfront:* is forbidden outright: it silently admits every action that service has or ever gains."
+  },
+
+  "unknown_action_behaviour": "FAIL",
+  "_unknown_note": "An action absent from permitted_actions fails, whatever its categories say and whatever it is called. The ceiling is an allowlist; absence is refusal.",
+
+  "expiry_required_on_every_allow": true,
+  "_expiry_note": "The reader is a one-time permission set. Every Allow must carry the DateLessThan expiry condition, and the window itself must satisfy the authorization contract in scripts/expiry_authorization.py. The generated document also carries a DateGreaterThan start instant on every Allow; this ceiling does not check the start, tests/test_k2_pre_reader_policy.py does."
+}
