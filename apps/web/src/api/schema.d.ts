@@ -3685,6 +3685,8 @@ export interface components {
             approval_reference: string | null;
             /** Approved On */
             approved_on: string | null;
+            /** Attribution */
+            attribution?: string | null;
             /** Connector */
             connector: string | null;
             /** Display Name */
@@ -3695,6 +3697,8 @@ export interface components {
             feed_url: string | null;
             /** Legal Status */
             legal_status: string | null;
+            /** Licence Url */
+            licence_url?: string | null;
             /** Markets */
             markets: string[];
             /** Publisher */

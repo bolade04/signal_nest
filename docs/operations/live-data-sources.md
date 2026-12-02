@@ -111,7 +111,8 @@ Add a `SourceRecord` to `APPROVED_SOURCES` in a reviewed pull request:
 | Field | Content |
 |---|---|
 | `source_key` | stable lowercase slug, never reused (a takedown retires it for good) |
-| `publisher`, `display_name`, `attribution` | who publishes it and how it is credited |
+| `publisher`, `display_name` | who publishes it |
+| `attribution`, `licence_url` | the notice the source's licence requires and its https licence link. Both are stamped on every observed-evidence entry the source produces, shown beside the item on the opportunity page, and exported with the organization. Leave `attribution` empty only if counsel confirms the licence needs none |
 | `feed_url` | the exact https feed URL |
 | `markets` | the exact market names it serves, e.g. `"Toronto, ON"` |
 | `tos_url` | the publisher's terms of use |
