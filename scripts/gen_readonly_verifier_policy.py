@@ -69,6 +69,24 @@ permissions-boundary input, on a principal simulation of the two roles.
         --issuance <ISSUANCE_UTC> --expiry <EXPIRY_UTC> [--json]
 
     Without `--emit` the invocation above is unchanged and prints the role-bootstrap document.
+
+A THIRD, SEPARATE DOCUMENT: THE K2 PRE-CHECK READER (`--emit k2-pre-reader`). One named person,
+independent of the key-apply holder, compares the one staging distribution and reads three
+settings of the application bucket before and after one apply. Its five scoped reads are in
+NEITHER document above and are NOT added to the verifiers' ceiling; this document is measured
+against its own, tests/fixtures/k2-pre-reader-ceiling.json:
+
+    sts:GetCallerIdentity                         am I the reader and not the key-apply holder
+    cloudfront:GetDistribution,
+    cloudfront:ListTagsForResource                on exactly the one staging distribution
+    s3:GetBucketObjectLockConfiguration,
+    s3:GetBucketPolicy, s3:GetBucketVersioning    on exactly the application bucket
+
+    python3 scripts/gen_readonly_verifier_policy.py --emit k2-pre-reader \
+        --issuance <ISSUANCE_UTC> --expiry <EXPIRY_UTC> [--json]
+
+    Here `--issuance` is REQUIRED: every Allow carries it as a start instant, and no default is
+    stamped. Both instants must be the 20-character form YYYY-MM-DDTHH:MM:SSZ.
 """
 
 from __future__ import annotations
@@ -76,6 +94,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -435,6 +454,139 @@ def d9_readback_verifier_policy(expiry: str, *, issuance: str | None = None) -> 
     return document
 
 
+# ---------------------------------------------------------------------------------------------
+# THE K2 PRE-CHECK READER — a third document. Nothing above this line is changed by it.
+#
+# Proposed name, 26 characters (the Identity Center cap is 32, see PERMISSION_SET_NAME above). The
+# name is the operator's to confirm at provisioning; nothing in the DOCUMENT depends on it, but one
+# test does: tests/test_k2_pre_reader_policy.py pins it inside the ceiling refusal's first line, so
+# renaming the set at provisioning means editing that assertion too (review r15, A-11).
+K2_PRE_READER_PERMISSION_SET_NAME = "SignalNestK2PreCheckReader"
+
+# This document's OWN authored ceiling (see its _purpose for who wrote it, and when). Not the
+# verifiers' ceiling: that one bounds the two documents above, and adding the reader's five reads to
+# it would let them hold those reads.
+K2_PRE_READER_CEILING_PATH = REPO_ROOT / "tests" / "fixtures" / "k2-pre-reader-ceiling.json"
+
+
+def k2_pre_reader_policy(expiry: str, *, issuance: str | None = None) -> dict:
+    """The K2 pre-check reader's document. Reads start and expire; the three Denies do neither.
+
+    A separate document from the two above, which this function neither calls nor changes. It is
+    held to the same three controls: the authorized window, the fail-closed classification of
+    every action, and an authored ceiling of its own (K2_PRE_READER_CEILING_PATH, whose _purpose
+    states its authorship).
+
+    There is NO default issuance. Every Allow carries the issuance as a start instant, so
+    completing a given expiry with the reviewed active pair's issuance, as the two functions
+    above do, would stamp a stale start. The one exception is the reviewed active pair as a
+    whole, named by its own expiry: scripts/policy_inventory.py calls every temporary builder
+    with that expiry alone, and a builder it cannot call is a document nothing validates.
+    """
+    import expiry_authorization
+
+    if issuance is None:
+        if expiry != expiry_authorization.ACTIVE_EXPIRY_UTC:
+            raise ValueError("the K2 pre-check reader document has no default issuance: every "
+                             "Allow carries the issuance as its start instant, so it is given "
+                             "together with the expiry")
+        issuance = expiry_authorization.ACTIVE_ISSUANCE_UTC
+
+    # Both instants are stamped into the document, so both must be the one canonical spelling.
+    # The authorization below also reads other spellings of an instant (fractional seconds, no
+    # seconds, a space for the "T") and would pass them through to the conditions as written.
+    for what, value in (("issuance", issuance), ("expiry", expiry)):
+        if not isinstance(value, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value):
+            raise ValueError(f"refusing to stamp {what} {value!r}: the K2 pre-check reader "
+                             "document takes only the 20-character form YYYY-MM-DDTHH:MM:SSZ")
+
+    # The same purpose as the two verifier documents: a temporary read-only set's window.
+    expiry_authorization.authorize(issuance=issuance, expiry=expiry, purpose="readonly_verifier")
+
+    # One distribution and one bucket, from the identity module only. A value carrying a wildcard
+    # would turn an exact grant, and the fence that goes with it, into a pattern.
+    distribution_arn = (f"arn:{identity.PARTITION}:cloudfront::{identity.ACCOUNT}:"
+                        f"distribution/{identity.CLOUDFRONT_DISTRIBUTION_ID}")
+    app_bucket_arn = identity.APP_BUCKET_ARN
+    for arn in (distribution_arn, app_bucket_arn):
+        if "*" in arn or "?" in arn:
+            raise ValueError("the K2 pre-check reader is scoped to one exact distribution ARN "
+                             f"and one exact bucket ARN; got {arn!r}")
+
+    # The five scoped reads and the caller read. What bounds them is not this list but the
+    # authored ceiling enforced before return.
+    caller_reads = sorted(CALLER_READS)
+    distribution_reads = ["cloudfront:GetDistribution", "cloudfront:ListTagsForResource"]
+    bucket_reads = ["s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy",
+                    "s3:GetBucketVersioning"]
+    all_actions = sorted({*caller_reads, *distribution_reads, *bucket_reads})
+
+    offenders = {}
+    for action in all_actions:
+        result = action_classifier.classify(action)
+        if not result["is_read_only"]:
+            offenders[action] = result["categories"]
+    if offenders:
+        raise ValueError(
+            "the K2 pre-check reader was given non-read actions: "
+            + ", ".join(f"{a} {cats}" for a, cats in sorted(offenders.items())))
+
+    allows = (
+        ("K2PreReaderCallerIdentity", caller_reads, "*"),
+        ("K2PreReaderSpaDistributionExact", distribution_reads, distribution_arn),
+        ("K2PreReaderAppBucketConfigurationExact", bucket_reads, app_bucket_arn),
+    )
+    document = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": sid,
+                "Effect": "Allow",
+                "Action": list(actions),
+                "Resource": resource,
+                # BOTH ends: after the issuance and before the expiry (each comparison strict).
+                "Condition": {"DateGreaterThan": {"aws:CurrentTime": issuance},
+                              "DateLessThan": {"aws:CurrentTime": expiry}},
+            }
+            for sid, actions, resource in allows
+        ] + [
+            {
+                # PERMANENT. The two distribution reads are fenced to the one distribution
+                # whatever else is ever attached to this permission set.
+                "Sid": "K2PreReaderDenyDistributionReadsElsewhere",
+                "Effect": "Deny",
+                "Action": list(distribution_reads),
+                "NotResource": distribution_arn,
+            },
+            {
+                # PERMANENT. Likewise the three bucket reads, to the application bucket.
+                "Sid": "K2PreReaderDenyBucketReadsElsewhere",
+                "Effect": "Deny",
+                "Action": list(bucket_reads),
+                "NotResource": app_bucket_arn,
+            },
+            {
+                # PERMANENT, and DEFENCE IN DEPTH ONLY, exactly as in the documents above: the
+                # NotAction is computed from this document's own Allow sets. The decisive check
+                # is the authored ceiling enforced below — this document's OWN, whose _purpose
+                # states who wrote it; not the verifiers' independently authored one.
+                "Sid": "K2PreReaderDenyEverythingElse",
+                "Effect": "Deny",
+                "NotAction": all_actions,
+                "Resource": "*",
+            },
+        ],
+    }
+
+    import verifier_ceiling
+
+    verifier_ceiling.require_within_ceiling(
+        document, ceiling_path=K2_PRE_READER_CEILING_PATH,
+        document=f"the generated {K2_PRE_READER_PERMISSION_SET_NAME} document")
+    return document
+
+
 def canonical(policy: dict) -> str:
     return json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
@@ -454,13 +606,20 @@ def main() -> int:
     parser.add_argument("--json", action="store_true")
     # The default is the role-bootstrap document, so the invocation that existed before the
     # second document was added prints exactly what it printed before.
-    parser.add_argument("--emit", choices=["role-bootstrap", "d9-readback"],
+    parser.add_argument("--emit", choices=["role-bootstrap", "d9-readback", "k2-pre-reader"],
                         default="role-bootstrap",
                         help="which verifier document to generate (default: role-bootstrap)")
     args = parser.parse_args()
     if args.emit == "d9-readback":
         policy = d9_readback_verifier_policy(args.expiry, issuance=args.issuance)
         name, actions = D9_PERMISSION_SET_NAME, D9_ALL_ACTIONS
+    elif args.emit == "k2-pre-reader":
+        # This document stamps the issuance as its start instant, so for it there is no default.
+        if args.issuance is None:
+            parser.error("--emit k2-pre-reader requires --issuance: the document carries it as "
+                         "its start instant, and the reviewed active pair would be a stale one")
+        policy = k2_pre_reader_policy(args.expiry, issuance=args.issuance)
+        name, actions = K2_PRE_READER_PERMISSION_SET_NAME, policy["Statement"][-1]["NotAction"]
     else:
         policy = readonly_verifier_policy(args.expiry, issuance=args.issuance)
         name, actions = PERMISSION_SET_NAME, ALL_ACTIONS

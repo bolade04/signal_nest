@@ -205,6 +205,53 @@
       "key": "required_fields",
       "mutate_to": []
     },
+    "k2-pre-reader-ceiling.json::expiry_required_on_every_allow": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "expiry_required_on_every_allow",
+      "mutate_to": false,
+      "attributable_token": "expiry_required_on_every_allow"
+    },
+    "k2-pre-reader-ceiling.json::explicitly_forbidden_actions": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "explicitly_forbidden_actions",
+      "mutate_to": "__DELETE__",
+      "attributable_token": "explicitly_forbidden_actions"
+    },
+    "k2-pre-reader-ceiling.json::forbidden_categories": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "forbidden_categories",
+      "mutate_to": "__DELETE__",
+      "attributable_token": "forbidden_categories"
+    },
+    "k2-pre-reader-ceiling.json::permitted_actions": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "permitted_actions",
+      "mutate_to": []
+    },
+    "k2-pre-reader-ceiling.json::permitted_categories": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "permitted_categories",
+      "mutate_to": []
+    },
+    "k2-pre-reader-ceiling.json::resource_rules": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "resource_rules",
+      "mutate_to": {},
+      "attributable_token": null
+    },
+    "k2-pre-reader-ceiling.json::unknown_action_behaviour": {
+      "fixture": "k2-pre-reader-ceiling.json",
+      "guard": "policy_inventory.py",
+      "key": "unknown_action_behaviour",
+      "mutate_to": "ALLOW",
+      "attributable_token": "unknown_action_behaviour"
+    },
     "package-requirements.json::required_paths": {
       "fixture": "package-requirements.json",
       "guard": "package_requirements.py",

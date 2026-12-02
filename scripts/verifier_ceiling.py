@@ -61,11 +61,16 @@ def _statement_resources(statement: dict) -> list[str]:
     return [value] if isinstance(value, str) else list(value)
 
 
-def check(policy: dict, *, contract: dict | None = None) -> dict:
+def check(policy: dict, *, contract: dict | None = None, ceiling_path: Path | None = None) -> dict:
+    # `ceiling_path` NAMES the authored ceiling to measure against. Omitted, as by every caller
+    # that existed before it was added, every read below is the ReadOnlyVerifier ceiling, as
+    # before. Given, the two fail-closed settings below are read from THAT file too, so a named
+    # ceiling that declares an unsafe setting is refused rather than honoured.
     # GATE 4N-I24D. `unknown_action_behaviour` was authored and consumed by NOTHING: the
     # ceiling could declare FAIL while an unknown action was silently permitted. It now
     # decides the treatment of an action absent from the authored allowlist.
-    _c = ceiling()
+    _c = ceiling() if ceiling_path is None else json.loads(
+        ceiling_path.read_text(encoding="utf-8"))
     # GATE 4N-I24D. `expiry_required_on_every_allow` was authored and consumed by NOTHING, so
     # flipping it to false merely relaxed a check that happened to pass anyway — the field
     # could not change any outcome. Only the safe value is permitted, and when it is declared
@@ -81,10 +86,15 @@ def check(policy: dict, *, contract: dict | None = None) -> dict:
         raise CeilingViolation(
             f"the authored ceiling declares unknown_action_behaviour={_behaviour!r}; only "
             "'FAIL' is permitted. An allowlist that admits the unknown is not a ceiling.")
-    """Compare a generated verifier policy against the independently authored ceiling."""
+    """Compare a generated verifier policy against an authored ceiling: the verifiers'
+    independently authored one by default, or the one named by `ceiling_path`, whose own
+    `_purpose` says who wrote it. (Review r15, A-3: this patch widened what this function
+    measures, so the old wording no longer held. It sits after executable statements and so is
+    not bound to `check.__doc__`; moving it above them is pre-existing and left to a
+    follow-up.)"""
     import action_classifier
 
-    contract = contract or ceiling()
+    contract = contract or (ceiling() if ceiling_path is None else _c)
     permitted = set(contract["permitted_actions"])
     permitted_categories = set(contract["permitted_categories"])
     forbidden_categories = set(contract["forbidden_categories"])
@@ -152,17 +162,28 @@ def check(policy: dict, *, contract: dict | None = None) -> dict:
         "ceiling_actions_not_in_policy": missing,
         "findings": findings,
         "clean": not findings,
-        "decisive_source": "tests/fixtures/readonly-verifier-ceiling.json (independently authored)",
+        # The default ceiling's wording is unchanged, byte for byte. A NAMED ceiling says only that
+        # it is authored: whether it is independent of what it measures is stated in its own
+        # _purpose, and is not something this function can assert on its behalf.
+        "decisive_source": ("tests/fixtures/readonly-verifier-ceiling.json (independently authored)"
+                            if ceiling_path is None
+                            else str(ceiling_path) + " (authored; its _purpose states by whom)"),
         "generated_deny_is_defence_in_depth_only": True,
     }
 
 
-def require_within_ceiling(policy: dict) -> None:
+def require_within_ceiling(policy: dict, *, ceiling_path: Path | None = None,
+                           document: str = "the generated ReadOnlyVerifier policy") -> None:
     """Raise unless the policy is inside the authored ceiling. Used at generation time."""
-    result = check(policy)
+    result = check(policy, ceiling_path=ceiling_path)
     if not result["clean"]:
+        # `document` NAMES what was checked, and the ceiling is called what it is: the DEFAULT
+        # ceiling is the independently authored one; a NAMED ceiling is authored, and its own
+        # _purpose says by whom. With neither keyword, as by every caller that existed before the
+        # K2 pre-check reader, the message is the previous one, byte for byte.
+        authored = "independently authored" if ceiling_path is None else "authored"
         raise CeilingViolation(
-            "the generated ReadOnlyVerifier policy exceeds the independently authored ceiling:\n  "
+            f"{document} exceeds the {authored} ceiling:\n  "
             + "\n  ".join(result["findings"]))
 
 
