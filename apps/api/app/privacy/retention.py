@@ -53,6 +53,58 @@ them; no job does). Their rules:
   ``policy_unset`` and nothing of them runs (AE-M0-5: "With any ``retention_media_*_days`` unset
   … the purge refuses to run").
 
+**Source text copied onto a derived row (C-RET-1).** An opportunity carries verbatim copies of
+the text its cluster members hold, in three columns written by ``app.jobs.pipeline``:
+
+* ``observed_evidence`` — ``_evidence()`` copies each member's ``source_type``, ``source_url``
+  and ``excerpt``;
+* ``claims_warnings`` and ``risk_note`` — the claim-safety check runs over
+  ``" ".join(member.excerpt …)`` and ``app.claims.engine``'s pattern loop writes
+  ``Detected <category>: '<matched span>'``, the span being a verbatim slice of that joined
+  text. The ``competitor_attack`` pattern's greedy ``.*`` can carry a whole line, so a warning
+  can hold far more source text than the 400-character excerpt does.
+
+Those copies sit on a row of **another retention class**, and the two durations are
+independent: ``signal_evidence`` roots on ``raw_signals.created_at`` /
+``signal_clusters.created_at``, ``opportunities`` on ``opportunities.created_at``. The three
+rows are written in one pipeline transaction, so their timestamps differ by a run's wall clock
+rather than by days (and on a ``seen_again`` sighting the card is the *older* row) — the gap is
+not a lag between them but the gap between the two **durations**. With source evidence kept for
+less time than derived cards, the source purge removed the signals and every copy on the card
+outlived them, until the card's own class purged it. One rule, enforced by the
+``signal_evidence`` purge (:func:`_expire_source_text`), closes that from the source's side:
+
+    source text may sit on a card only while a normalized signal in the same workspace still
+    holds that same text.
+
+The signal row **is** the clock, so the rule needs no new column and no back-fill: a copy
+written before the rule existed, whose signals were purged long ago, has no live match either
+and is handled identically. The purge then does what a source takedown does with the same two
+cases (:mod:`app.connectors.takedown`): a card that still cites live evidence is **redacted**
+(the expired entries are dropped, the card lives on to its own class's cut-off), and a card
+whose every cited entry has expired is **deleted** with its dependents. An entry of a shape the
+copier does not write (no string ``excerpt``) is never touched. A card that cites no evidence at
+all has no entry to expire.
+
+*The warning columns are all-or-nothing per card.* A warning quotes a span of the members'
+**joined** text, so it cannot be attributed to one member and cannot be matched against one
+signal. The source-quoting warnings are therefore dropped from ``claims_warnings`` and
+``risk_note`` as a set, as soon as the card has lost any cited entry — or cites no live entry at
+all, which is how a row whose evidence was already stripped is reached. The module's two other
+warning forms quote the operator's own blocked claim and the industry name, never source text,
+and are kept. ``app.connectors.takedown`` rewrites ``observed_evidence`` only and has the same
+gap on these two columns today; that is reported, not fixed here.
+
+*The one deletion it may not do.* ``recommendation_briefs`` and ``creative_drafts`` are
+``ON DELETE CASCADE`` from ``opportunities`` and append-only, and :func:`purge_batch` marks
+itself a sanctioned privacy writer, so the PostgreSQL backstop of D-N4 item 37 does **not**
+refuse its cascade. Destroying an append-only record on the *source's* clock, years before its
+own class's cut-off, is not a deletion the source clock may make: it is refused by exactly the
+takedown's rule and error code (``takedown_blocked_by_append_only_records``), per card rather
+than per batch, so one brief cannot freeze the expiry of every other card's source text. The
+blocked card is kept and its expired entries are cleared anyway, and the refusal is logged at
+``ERROR`` and counted in the batch result.
+
 The sweep is started by an operator or a scheduled task (``python -m app.privacy.cli
 sweep``); no scheduler for it exists in the infrastructure yet.
 """
@@ -60,20 +112,29 @@ sweep``); no scheduler for it exists in the infrastructure yet.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from logging import ERROR
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.approvals.models import Approval
 from app.audit.models import AuditLog
 from app.auth.models import AuthSession, EmailVerificationToken, PasswordResetToken
+
+# C-RET-1: the pattern list that writes the source-quoting warnings, read from the generator
+# itself so the prefixes this module recognises can never drift away from the ones it writes.
+from app.claims.engine import _FLAGS as _CLAIM_FLAGS
+
+# C-RET-1: the takedown's own append-only refusal is reused unchanged, so "which references
+# forbid deleting an opportunity" has exactly one definition in the codebase.
+from app.connectors.takedown import TAKEDOWN_BLOCKED_CODE, _refuse_append_only_references
 from app.core.config import Settings, get_settings
 from app.core.enums import MediaObjectState
+from app.core.errors import ConflictError
 from app.core.logging import get_logger, log_event
 from app.db.clock import as_utc, database_now
 from app.exports.models import Export
@@ -84,7 +145,7 @@ from app.media.models import MEDIA_ASSET_AREA, MEDIA_KEY_ROOT, MediaAsset, Media
 from app.notifications.models import Notification
 from app.opportunities.models import Opportunity
 from app.organizations.models import OrganizationInvitation, Workspace
-from app.privacy.erasure import ErasureCounts, delete_rows
+from app.privacy.erasure import CHUNK, ErasureCounts, delete_rows
 from app.privacy.inventory import PLATFORM_CLASSES, WORKSPACE_CLASSES, RetentionClass
 from app.privacy.object_erasure import (
     InvalidObjectScope,
@@ -98,7 +159,7 @@ from app.privacy.object_erasure import (
     unavailable_report,
 )
 from app.privacy.writer import mark_privacy_writer
-from app.signals.models import RawSignal, SignalCluster
+from app.signals.models import NormalizedSignal, RawSignal, SignalCluster
 
 logger = get_logger("signalnest.privacy.retention")
 
@@ -199,6 +260,37 @@ def _candidates(
     return out
 
 
+@dataclass(frozen=True)
+class SourceTextOutcome:
+    """What one ``signal_evidence`` batch did to the source text copied onto cards (C-RET-1).
+
+    Counts only: an excerpt never reaches a job summary, a log line or a metric.
+    """
+
+    #: Cards that kept their row and lost source text: the mixed case, and every card whose
+    #: deletion was refused (so a blocked card is counted here **and** in ``cards_blocked``).
+    cards_redacted: int = 0
+    #: Cards deleted because no cited entry survived (the source-only case).
+    cards_deleted: int = 0
+    #: Cards whose deletion was refused because it would reach an append-only brief or draft.
+    #: Their expired text is cleared; the row stays until its own class's cut-off.
+    cards_blocked: int = 0
+    #: ``observed_evidence`` entries dropped, over every card above.
+    entries_dropped: int = 0
+    #: Source-quoting ``claims_warnings`` entries dropped, over every card above (each also
+    #: removed from that card's ``risk_note``).
+    warnings_dropped: int = 0
+
+    def as_dict(self) -> dict[str, int]:
+        return {
+            "cards_redacted": self.cards_redacted,
+            "cards_deleted": self.cards_deleted,
+            "cards_blocked": self.cards_blocked,
+            "entries_dropped": self.entries_dropped,
+            "warnings_dropped": self.warnings_dropped,
+        }
+
+
 @dataclass
 class BatchResult:
     counts: ErasureCounts
@@ -211,6 +303,9 @@ class BatchResult:
     #: Media (M0-B): root rows kept, per table, because their objects could not all be erased
     #: (or no store could erase them). The next run retries them.
     kept: dict[str, int] = field(default_factory=dict)
+    #: ``signal_evidence`` (C-RET-1): what the batch did to the source text copied onto
+    #: ``opportunities.observed_evidence``; None for every other class.
+    source_text: SourceTextOutcome | None = None
 
 
 def purge_batch(
@@ -231,7 +326,13 @@ def purge_batch(
     ``media_uploads`` erases each root's stored objects first and deletes only the rows whose
     objects are gone (``_purge_media_uploads``); ``object_store`` is the store to erase from
     (``None``: the application's, :func:`app.privacy.object_erasure.resolve_object_store`). It is
-    ignored for every other class."""
+    ignored for every other class.
+
+    ``signal_evidence`` runs :func:`_expire_source_text` after its roots are gone, so the source
+    text copied onto ``opportunities.observed_evidence``, ``claims_warnings`` and ``risk_note``
+    expires on the source's clock (C-RET-1). It runs on every batch of the class, including one
+    that purges no root: a card whose signals were purged before the rule existed is reached by
+    nothing else."""
     mark_privacy_writer(db)
     candidates = _candidates(db, data_class, cutoff, limit=batch_size, workspace_id=workspace_id)
     full = any(len(ids) >= batch_size for _model, ids in candidates)
@@ -244,8 +345,272 @@ def purge_batch(
     for model, ids in candidates:
         if ids:
             counts.merge(delete_rows(db, model.__table__, ids))
+    source_text: SourceTextOutcome | None = None
+    if data_class is RetentionClass.SIGNAL_EVIDENCE:
+        source_text, source_counts = _expire_source_text(db, workspace_id=workspace_id)
+        counts.merge(source_counts)
     db.flush()
-    return BatchResult(counts, not full)
+    return BatchResult(counts, not full, source_text=source_text)
+
+
+# --------------------------------------------------------------------------- #
+# Source text copied onto a derived row (C-RET-1)
+# --------------------------------------------------------------------------- #
+#: The identity of the source text one ``observed_evidence`` entry holds: the three keys
+#: ``app.jobs.pipeline._evidence`` copies from the normalized signal. ``source_key``,
+#: ``publisher`` and ``delivery`` come from the same signal and add nothing to the identity.
+_Identity = tuple[str, str | None, str]
+
+#: Most blocked card ids one log line names (the count is always exact).
+_BLOCKED_MAX_IDS = 50
+
+#: The prefixes of the one warning form that embeds VERBATIM source text:
+#: ``app.claims.engine``'s pattern loop writes ``Detected <category>: '<matched span>'`` over the
+#: members' joined text. Read from that loop's own pattern list, so the set can never drift. The
+#: module's other two forms name the operator's blocked claim and the industry, never source text.
+_SOURCE_QUOTING_WARNINGS: tuple[str, ...] = tuple(
+    f"Detected {category.replace('_', ' ')}: '" for _pattern, category, _risk in _CLAIM_FLAGS
+)
+
+
+def _entry_identity(entry: object) -> _Identity | None:
+    """The source identity of one ``observed_evidence`` entry, or ``None``.
+
+    ``None`` means "not source text this rule knows": anything that is not a mapping with a
+    non-empty string ``excerpt`` and a string ``source_type`` (``source_url`` may be absent or
+    null, as it is on the signal). Such an entry is never dropped — the rule only removes what
+    it can positively identify as a copy of a signal's text.
+    """
+    if not isinstance(entry, dict):
+        return None
+    excerpt = entry.get("excerpt")
+    source_type = entry.get("source_type")
+    source_url = entry.get("source_url")
+    if not isinstance(excerpt, str) or not excerpt or not isinstance(source_type, str):
+        return None
+    if source_url is not None and not isinstance(source_url, str):
+        return None
+    return (source_type, source_url, excerpt)
+
+
+def _source_alive(
+    db: Session, workspace_id: str, identity: _Identity, seen: dict[tuple, bool]
+) -> bool:
+    """Whether a normalized signal of ``workspace_id`` still holds exactly this source text.
+
+    The test is an equality match on the three stored columns — not a text search over encoded
+    JSON — so it reads the same on SQLite and on PostgreSQL. Answers are memoised per call:
+    one card's entries usually repeat across the batch's cards.
+    """
+    key = (workspace_id, identity)
+    if key not in seen:
+        source_type, source_url, excerpt = identity
+        found = db.scalar(
+            select(NormalizedSignal.id)
+            .where(
+                NormalizedSignal.workspace_id == workspace_id,
+                NormalizedSignal.source_type == source_type,
+                NormalizedSignal.source_url == source_url,
+                NormalizedSignal.excerpt == excerpt,
+            )
+            .limit(1)
+        )
+        seen[key] = found is not None
+    return seen[key]
+
+
+def _blocked_by_append_only(db: Session, opportunity_id: str) -> bool:
+    """Whether deleting ``opportunity_id`` would reach an append-only brief or draft.
+
+    The takedown's refusal is the single definition of that question
+    (:func:`app.connectors.takedown._refuse_append_only_references`), asked here for one card
+    and with no signal ids: the source purge's own deletion of ``signal_intelligence_records``
+    is a ``signal_evidence`` dependent that the data inventory already declares, while the
+    cascade from ``opportunities`` is a deletion this clock is making.
+    """
+    try:
+        _refuse_append_only_references(db, [opportunity_id], [])
+    except ConflictError as exc:
+        if exc.code != TAKEDOWN_BLOCKED_CODE:  # pragma: no cover - the helper raises only this
+            raise
+        return True
+    return False
+
+
+def _quotes_source_text(warning: object) -> bool:
+    """Whether one ``claims_warnings`` entry embeds a verbatim span of the source text."""
+    return (
+        isinstance(warning, str)
+        and warning.endswith("'")
+        and warning.startswith(_SOURCE_QUOTING_WARNINGS)
+    )
+
+
+def _without_quoted_warnings(risk_note: str | None, removed: list[str]) -> str | None:
+    """``risk_note`` with every source-quoting warning gone.
+
+    The column is ``"; ".join(safety.warnings)`` when the check produced warnings and derived
+    prose otherwise. Removing the exact warning strings and then dropping any remaining
+    ``"; "``-separated part that is itself a source-quoting warning (a row whose warning list was
+    cleared earlier, or written by older code) rebuilds the join of what is kept, and leaves
+    prose that quotes nothing untouched.
+    """
+    if not risk_note:
+        return risk_note
+    note = risk_note
+    for warning in removed:
+        note = note.replace(warning, "")
+    parts = [part for part in note.split("; ") if part and not _quotes_source_text(part)]
+    return "; ".join(parts).strip().strip(";").strip()
+
+
+def _cards_in_scope(db: Session, *, workspace_id: str | None) -> Iterator[Any]:
+    """Every card in scope that holds something this rule could expire, in id order.
+
+    Keyset pagination by id, so a card deleted by this very walk cannot shift the window.
+    """
+    after = ""
+    while True:
+        stmt = (
+            select(
+                Opportunity.id,
+                Opportunity.workspace_id,
+                Opportunity.observed_evidence,
+                Opportunity.risk_note,
+                Opportunity.claims_warnings,
+            )
+            .where(Opportunity.id > after)
+            .order_by(Opportunity.id)
+            .limit(CHUNK)
+        )
+        if workspace_id is not None:
+            stmt = stmt.where(Opportunity.workspace_id == workspace_id)
+        rows = db.execute(stmt).all()
+        if not rows:
+            return
+        after = rows[-1].id
+        for row in rows:
+            if row.observed_evidence or row.risk_note or row.claims_warnings:
+                yield row
+
+
+def _plan_card(db: Session, row: Any, seen: dict[tuple, bool]) -> tuple[dict[str, Any], int, int]:
+    """What one card must lose: the columns to rewrite, entries dropped, warnings dropped.
+
+    An empty rewrite means the card holds no expired source text.
+    """
+    evidence = row.observed_evidence if isinstance(row.observed_evidence, list) else []
+    identities = [_entry_identity(entry) for entry in evidence]
+    alive = [
+        identity is None or _source_alive(db, row.workspace_id, identity, seen)
+        for identity in identities
+    ]
+    kept = [entry for entry, ok in zip(evidence, alive, strict=True) if ok]
+    live = sum(1 for identity, ok in zip(identities, alive, strict=True) if identity and ok)
+    lost = len(evidence) - len(kept)
+
+    warnings = row.claims_warnings if isinstance(row.claims_warnings, list) else []
+    quoted = [warning for warning in warnings if _quotes_source_text(warning)]
+    # The note is read as well as the list: a row may hold the join without the list (older
+    # code, or a list cleared earlier). Splitting it cannot see a span that itself contains
+    # "; ", but such a span is still removed by name whenever the list has it.
+    note_quoted = [p for p in (row.risk_note or "").split("; ") if _quotes_source_text(p)]
+    # A warning quotes the members' JOINED text, so it belongs to no single signal: the set may
+    # be held only while every cited entry is still alive. A card that cites no live entry at
+    # all cannot account for them either — that is how an already-stripped row is reached.
+    drop_warnings = bool(quoted or note_quoted) and (lost > 0 or live == 0)
+
+    changes: dict[str, Any] = {}
+    if lost:
+        changes["observed_evidence"] = kept
+    if drop_warnings:
+        changes["claims_warnings"] = [w for w in warnings if not _quotes_source_text(w)]
+        changes["risk_note"] = _without_quoted_warnings(row.risk_note, quoted)
+    return changes, lost, max(len(quoted), len(note_quoted)) if drop_warnings else 0
+
+
+def _expire_source_text(
+    db: Session, *, workspace_id: str | None
+) -> tuple[SourceTextOutcome, ErasureCounts]:
+    """Remove from every card in scope the source text no normalized signal holds any more.
+
+    Called by :func:`purge_batch` for ``signal_evidence``, after the batch's roots are gone, so
+    "holds any more" already accounts for what this batch removed. A card that keeps at least one
+    cited entry is redacted; a card that loses every cited entry is deleted with its dependents,
+    unless :func:`_blocked_by_append_only` refuses that deletion — then its expired text is
+    cleared and the row is kept. Flushes nothing: the caller's transaction covers all of it.
+    """
+    seen: dict[tuple, bool] = {}
+    redact: list[tuple[str, dict[str, Any], int, int]] = []
+    doomed: list[tuple[str, dict[str, Any], int, int]] = []
+    for row in list(_cards_in_scope(db, workspace_id=workspace_id)):
+        changes, lost, warnings_lost = _plan_card(db, row, seen)
+        if not changes:
+            continue
+        plan = (row.id, changes, lost, warnings_lost)
+        # Source-only: the card cited evidence and none of it survived ("observed_evidence" is
+        # in the rewrite and is now empty). Anything else keeps its row.
+        every_entry_lost = lost > 0 and not changes["observed_evidence"]
+        (doomed if every_entry_lost else redact).append(plan)
+
+    counts = ErasureCounts()
+    entries_dropped = warnings_dropped = 0
+    for card_id, changes, lost, warnings_lost in redact:
+        _rewrite_card(db, card_id, changes)
+        entries_dropped += lost
+        warnings_dropped += warnings_lost
+
+    blocked: list[str] = []
+    deletable: list[str] = []
+    for card_id, changes, lost, warnings_lost in doomed:
+        entries_dropped += lost
+        warnings_dropped += warnings_lost
+        if _blocked_by_append_only(db, card_id):
+            blocked.append(card_id)
+            _rewrite_card(db, card_id, changes)  # the row stays; its expired text does not
+        else:
+            deletable.append(card_id)
+    if deletable:
+        counts.merge(delete_rows(db, Opportunity.__table__, deletable))
+
+    outcome = SourceTextOutcome(
+        cards_redacted=len(redact) + len(blocked),
+        cards_deleted=len(deletable),
+        cards_blocked=len(blocked),
+        entries_dropped=entries_dropped,
+        warnings_dropped=warnings_dropped,
+    )
+    if blocked:
+        log_event(
+            logger,
+            "privacy.retention.source_text_deletion_blocked",
+            level=ERROR,
+            outcome="failure",
+            data_class=RetentionClass.SIGNAL_EVIDENCE.value,
+            reason=TAKEDOWN_BLOCKED_CODE,
+            opportunities=sorted(blocked)[:_BLOCKED_MAX_IDS],
+            blocked=len(blocked),
+        )
+    if entries_dropped or warnings_dropped or deletable:
+        log_event(
+            logger,
+            "privacy.retention.source_text_expired",
+            outcome="success",
+            data_class=RetentionClass.SIGNAL_EVIDENCE.value,
+            **outcome.as_dict(),
+        )
+    return outcome, counts
+
+
+def _rewrite_card(db: Session, opportunity_id: str, values: dict[str, Any]) -> None:
+    """Rewrite the named columns of one card. A Core UPDATE on the table, as the foreign-key
+    walk's own statements are: the caller's transaction covers it."""
+    db.execute(
+        update(Opportunity.__table__)
+        .where(Opportunity.__table__.c.id == opportunity_id)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
 
 
 def _purge_media_uploads(
@@ -479,13 +844,17 @@ def run_purge_job(
         sequence=sequence,
         complete=batch.complete,
     )
-    return {
+    summary = {
         "data_class": data_class.value,
         "sequence": sequence,
         "complete": batch.complete,
         "successor_enqueued": chained,
         **batch.counts.as_dict(),
     }
+    if batch.source_text is not None:
+        # C-RET-1: counts only; no excerpt, no card id (workspace members read this summary).
+        summary["source_text"] = batch.source_text.as_dict()
+    return summary
 
 
 # --------------------------------------------------------------------------- #
@@ -648,6 +1017,7 @@ __all__ = [
     "MEDIA_CLASSES",
     "BatchResult",
     "ClassOutcome",
+    "SourceTextOutcome",
     "count_candidates",
     "cutoff_for",
     "enqueue_purge",
