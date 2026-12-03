@@ -32,6 +32,7 @@ from app.privacy import retention
 from app.privacy.erasure import delete_account
 from app.privacy.inventory import RetentionClass
 from app.privacy.verification import verify_organization_erased, verify_subject_erased
+from app.signals.models import NormalizedSignal, RawSignal
 from app.tests._auth2_support import require_postgres
 from app.tests._privacy_support import (
     ALICE,
@@ -143,3 +144,76 @@ def test_retention_purge_on_postgres(env: PrivacyEnv, monkeypatch):
         assert ran <= 10
     assert ran == 4
     assert env.count(Opportunity) == 0
+
+
+def test_source_text_expiry_on_postgres(env: PrivacyEnv, monkeypatch):
+    """C-RET-1 on the production dialect: the rule reads and rewrites ``json`` columns.
+
+    ``app/tests/test_retention_source_text_expiry.py`` fixes the contract on SQLite. What
+    depends on the dialect is here: whether the three equality predicates
+    (``source_type``/``source_url``/``excerpt``) select the same signal, and whether the list
+    written back into ``opportunities.observed_evidence`` — and the rewritten ``claims_warnings``
+    and ``risk_note`` — read back as the same values through psycopg's ``json`` adapter. The
+    expired member's text must be gone and the live member's kept, with the card's own class
+    still 275 days from its cut-off.
+    """
+    settings = get_settings()
+    for data_class in RetentionClass:
+        monkeypatch.setattr(settings, data_class.setting_name, None)
+    monkeypatch.setattr(settings, RetentionClass.SIGNAL_EVIDENCE.setting_name, 90)
+    monkeypatch.setattr(settings, RetentionClass.OPPORTUNITIES.setting_name, 365)
+    now = datetime.now(UTC)
+    expired_at, live_at = now - timedelta(days=100), now - timedelta(days=5)
+    expired_text, live_text = "pg-expired-source-text", "pg-live-source-text"
+    warnings = ["Detected health claim: 'cure'", "Contains a blocked claim: 'tonic'"]
+
+    def entry(tag: str, text: str) -> dict:
+        """One ``observed_evidence`` entry in the shape ``pipeline._evidence`` writes."""
+        return {
+            "source_type": "rss", "source_url": f"https://feed.example/{tag}", "excerpt": text,
+        }
+
+    with env.session() as s:
+        for tag, at, text in (("pg1", expired_at, expired_text), ("pg2", live_at, live_text)):
+            s.add(
+                RawSignal(
+                    id=f"{tag}-raw", organization_id=ORG_A, workspace_id=WORKSPACES[ORG_A][0],
+                    scout_request_id="a1-scout", source_type="rss",
+                    source_url=f"https://feed.example/{tag}", content=text, created_at=at,
+                )
+            )
+            s.flush()
+            s.add(
+                NormalizedSignal(
+                    id=f"{tag}-norm", organization_id=ORG_A, workspace_id=WORKSPACES[ORG_A][0],
+                    scout_request_id="a1-scout", raw_signal_id=f"{tag}-raw", source_type="rss",
+                    source_url=f"https://feed.example/{tag}", excerpt=text,
+                    content_hash=tag.ljust(64, "0"), created_at=at,
+                )
+            )
+        s.add(
+            Opportunity(
+                id="pg-card", organization_id=ORG_A, workspace_id=WORKSPACES[ORG_A][0],
+                brand_id="a1-brand", scout_request_id="a1-scout", title="Card",
+                classification="demand_signal", decision="act_now", created_at=expired_at,
+                observed_evidence=[entry("pg1", expired_text), entry("pg2", live_text)],
+                claims_warnings=list(warnings), risk_note="; ".join(warnings),
+            )
+        )
+        s.commit()
+
+    with env.session() as s:
+        batch = retention.purge_batch(
+            s, RetentionClass.SIGNAL_EVIDENCE, retention.cutoff_for(now, 90),
+            batch_size=500, workspace_id=WORKSPACES[ORG_A][0],
+        )
+        s.commit()
+
+    row = env.rows(Opportunity, Opportunity.id == "pg-card")[0]
+    assert row["observed_evidence"] == [entry("pg2", live_text)]
+    assert row["claims_warnings"] == ["Contains a blocked claim: 'tonic'"]
+    assert row["risk_note"] == "Contains a blocked claim: 'tonic'"
+    assert batch.source_text.as_dict() == {
+        "cards_redacted": 1, "cards_deleted": 0, "cards_blocked": 0,
+        "entries_dropped": 1, "warnings_dropped": 1,
+    }
