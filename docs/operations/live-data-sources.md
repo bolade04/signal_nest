@@ -112,11 +112,11 @@ Add a `SourceRecord` to `APPROVED_SOURCES` in a reviewed pull request:
 |---|---|
 | `source_key` | stable lowercase slug, never reused (a takedown retires it for good) |
 | `publisher`, `display_name` | who publishes it |
-| `attribution`, `licence_url` | the notice the source's licence requires, and its licence link if there is one. Both are shown beside the source's text on the opportunity page (observed evidence and the intelligence panel) and exported with the organization's opportunities. A blank notice is refused (below). The link must be one the page can show: `https://host/path` with an ordinary ASCII host name, no credentials, port, spaces or backslash |
-| `notice_not_required` | only when the licence asks for **no** notice: the public decision / ticket id that says so, with `attribution` left blank. Counsel decides whether that is so; the code only requires that it was decided |
+| `attribution`, `licence_url` | the notice the source's licence requires, and its licence link if there is one. Both are shown beside the source's text on the opportunity page (observed evidence and the intelligence panel) and exported with the organization's opportunities and intelligence records. A blank or placeholder notice is refused (below). The link must be one the page can show: `https://host/path` with a plain ASCII host name (no `xn--` name), no credentials, port, spaces or backslash |
+| `notice_not_required` | only when the licence asks for **no** notice: the public decision / ticket id that says so, with its number (e.g. `DEC-0001`), and `attribution` left blank. Counsel decides whether that is so; the code only requires that it was decided |
 | `feed_url` | the exact https feed URL |
 | `markets` | the exact market names it serves, e.g. `"Toronto, ON"` |
-| `tos_url` | the publisher's terms of use |
+| `tos_url` | the publisher's terms of use: any `https` URL. It is an operator's reference and is never shown to a customer, so the licence link's stricter rule does not apply to it |
 | `robots_url`, `robots_disposition` | where the robots policy lives and what was recorded for the feed path, with a date |
 | `approval_reference`, `approved_on`, `legal_status` | the public decision / ticket id covering this feed, its date, `approved` |
 | `allowed_redirect_hosts` | only hosts the feed is known to redirect to |
@@ -129,15 +129,25 @@ both, or with a licence link the page would drop has a problem: the reviewed pul
 fails its tests (`registry_problems`) with the reason, the source is never fetched, and
 `GET /api/v1/internal/system/data-sources` lists every reason in `activation_problems` (empty
 exactly when `activatable` is true). A record still `pending` may leave the notice blank while
-its wording is being decided. No check judges the wording: whether it satisfies the licence is
-a legal question.
+its wording is being decided. Obvious placeholders count as blank: fewer than three letters or
+digits (`n/a`, `x`), text that begins with `TODO`, `TBC`, `TBD`, `TBA`, `FIXME` or `XXX`, and
+bare `none`, `pending`, `not applicable` and the like; a `notice_not_required` without a number
+names no decision. Beyond that no check judges the wording: whether it satisfies the licence is a
+legal question.
 
 **Correcting a notice** is the same reviewed change to the record, and nothing else. The
 publisher, notice and licence link are read from the register each time an opportunity, its
 intelligence panel or an organization export is served, so from the deploy on every existing
 opportunity shows the corrected ones, in every workspace; no stored row is rewritten and no
-backfill is needed. Two consequences:
+backfill is needed. In the export, each `signal_intelligence_records` row, which quotes the
+source but does not name it, gets an added `source` with the three values (null for simulated
+text). Three consequences:
 
+* **Draft new wording in the pull request, not in the register.** Only a record whose approval
+  stands (`approved`, with its reference and date) is read. Set back to `pending` or `rejected`,
+  its entries show the notice stored when each item was collected: never the draft, but also not
+  a correction made since. To keep the approved notice in force while a source is reconsidered,
+  leave the record `approved` and set `enabled = False`.
 * **Keep the record of a source you stop using** (`enabled = False`) while opportunities built
   from it exist. If the record is deleted, or its notice is blanked, each entry falls back to
   the notice stored when its item was collected, and a later correction can no longer reach it.

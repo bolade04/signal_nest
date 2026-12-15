@@ -39,15 +39,40 @@ def _is_ip_literal(host: str) -> bool:
     return True
 
 
-def _has_text(value: str | None) -> bool:
-    """Whether ``value`` says anything: spaces, dashes or invisible characters do not."""
-    return any(ch.isalnum() for ch in value or "")
+#: Invisible characters Unicode nevertheless counts as letters (the Hangul fillers).
+_FILLERS = re.compile("[\u115f\u1160\u3164\uffa0]")
+#: First words that mark a text as still to be written, and whole texts that state nothing.
+_TO_DO = frozenset({"todo", "tbc", "tbd", "tba", "fixme", "xxx"})
+_NON_ANSWERS = frozenset(
+    {"none", "null", "nil", "unknown", "pending", "placeholder", "notapplicable", "notrequired"}
+)
 
 
-#: Said of every public link a record names (:func:`~app.connectors.content.is_public_https_link`).
+def _words(value: str | None) -> list[str]:
+    """``value``'s words in lower case: letters and digits only, a placeholder giving none."""
+    words = re.findall(r"[^\W_]+", _FILLERS.sub("", value or "").casefold())
+    if not words or words[0] in _TO_DO or "".join(words) in _NON_ANSWERS:
+        return []
+    return words
+
+
+def _is_notice(value: str | None) -> bool:
+    """Whether ``value`` could be a notice at all: three letters or digits ("n/a" has two) and
+    no placeholder. It catches slips; it never judges whether the wording is the right one."""
+    return len("".join(_words(value))) >= 3
+
+
+def _is_decision_id(value: str | None) -> bool:
+    """Whether ``value`` could name a decision: decision and ticket ids ("DEC-0001", "D-9",
+    "#1234") carry a number, which "n/a", "none" or "not needed" do not."""
+    text = "".join(_words(value))
+    return len(text) >= 2 and any(ch.isdecimal() for ch in text)
+
+
+#: Said of a licence link (:func:`~app.connectors.content.is_public_https_link`).
 _LINK_RULE = (
-    "must be an https URL the page can show: https://host/path with an ordinary host name, "
-    "without credentials, a port, spaces or a backslash"
+    "must be an https URL the page can show: https://host/path with a plain ASCII host name "
+    "(no xn-- name), without credentials, a port, spaces or a backslash"
 )
 
 #: Stable source identifier: lowercase slug, safe for logs, URLs and a DB column.
@@ -87,7 +112,8 @@ class SourceRecord:
     feed_url: str
     #: Markets this source is cleared to serve, compared exactly.
     markets: tuple[str, ...]
-    #: Where the publisher's terms of use live (public URL).
+    #: Where the publisher's terms of use live (public URL). An operator's reference that no
+    #: page renders, so any https URL will do; the licence link's stricter rule is not for it.
     tos_url: str
     #: The publisher's robots policy location and the recorded disposition for the
     #: feed path (e.g. "feed path not disallowed for generic agents, reviewed <date>").
@@ -134,8 +160,12 @@ class SourceRecord:
         out.extend(self._feed_url_problems())
         if not self.markets or not all(normalize_market(m) for m in self.markets):
             out.append("markets must name at least one market")
-        if not is_public_https_link(self.tos_url):
-            out.append(f"tos_url {_LINK_RULE}")
+        try:
+            tos_scheme = urlsplit(self.tos_url).scheme
+        except ValueError:  # e.g. "https://[bad"
+            tos_scheme = ""
+        if tos_scheme != "https":
+            out.append("tos_url must be an https URL")
         # A record still awaiting approval may lack its notice: the wording is part of what
         # is being decided. From approval on (or once enabled) it must be settled.
         if self.enabled or self.legal_status is LegalStatus.APPROVED:
@@ -177,18 +207,30 @@ class SourceRecord:
         Whether the wording satisfies the licence is a legal question no check here answers.
         """
         out: list[str] = []
-        has_notice = _has_text(self.attribution)
         if self.notice_not_required is not None:
-            if not _has_text(self.notice_not_required):
-                out.append("notice_not_required must name the decision that says so")
-            if has_notice:
+            if not _is_decision_id(self.notice_not_required):
+                out.append(
+                    "notice_not_required must name the decision that says so (a decision or "
+                    "ticket id, with its number)"
+                )
+            if (self.attribution or "").strip():
                 out.append("attribution and notice_not_required contradict each other")
-        elif not has_notice:
+        elif not _is_notice(self.attribution):
             out.append(
-                "attribution is blank: record the notice the licence requires, or in "
-                "notice_not_required the decision that it requires none"
+                "attribution is blank or a placeholder: record the notice the licence "
+                "requires, or in notice_not_required the decision that it requires none"
             )
         return out + self._licence_url_problems()
+
+    @property
+    def approval_stands(self) -> bool:
+        """Approved, by a named and dated decision: what makes the record's wording more than a
+        draft. Disabling a source or taking it down does not withdraw its approval."""
+        return (
+            self.legal_status is LegalStatus.APPROVED
+            and bool(self.approval_reference)
+            and self.approved_on is not None
+        )
 
     def activation_problems(self) -> list[str]:
         """Every reason the record may not run; empty exactly when it may."""

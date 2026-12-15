@@ -53,7 +53,7 @@ from app.audit.models import AuditLog
 from app.auth.models import AuthSession, EmailVerificationToken, PasswordResetToken
 from app.briefs.models import RecommendationBrief
 from app.capabilities.models import WorkspaceCapabilityOverride
-from app.connectors.notices import with_current_notices
+from app.connectors.notices import signal_sources, with_current_notices
 from app.core.errors import NotFoundError, ValidationDomainError
 from app.creative.models import CreativeDraft
 from app.db.clock import as_utc
@@ -73,6 +73,7 @@ from app.organizations.models import (
 from app.privacy.erasure import EmailScope, email_scope
 from app.privacy.inventory import TABLES
 from app.privacy.matching import Subject, existing_addresses, prefilter, same_address
+from app.signals.models import NormalizedSignal
 
 EXPORT_SCHEMA_VERSION = 1
 #: The organization export changed shape with D-9f (index + keyset pages): version 2.
@@ -529,6 +530,16 @@ def _page(
         # one corrected since it was stored. Signals keep the provenance recorded at fetch.
         for row in page:
             row["observed_evidence"] = with_current_notices(row["observed_evidence"])
+    elif name == "signal_intelligence_records":
+        # These rows quote a source without naming it: ``source`` is added to each, in the
+        # shape the page's intelligence payload has (null when the text has no live source).
+        sources = signal_sources(
+            db,
+            [row["normalized_signal_id"] for row in page],
+            scope=NormalizedSignal.organization_id == organization_id,
+        )
+        for row in page:
+            row["source"] = sources.get(row["normalized_signal_id"])
     return [{k: _jsonable(v) for k, v in row.items()} for row in page], next_cursor
 
 

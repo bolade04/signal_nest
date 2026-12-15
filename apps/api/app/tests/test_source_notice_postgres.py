@@ -2,7 +2,8 @@
 
 The SQLite suite (``test_source_notice_current``) proves the behaviour over HTTP; this module
 repeats the core of it on the migrated schema of the production engine, for two tenants that
-share one global register: the opportunity page, the organization export and a takedown.
+share one global register: the opportunity page, the organization export (opportunities and
+intelligence records) and a takedown.
 
 Gate: ``require_postgres`` - FAILS in CI when ``TEST_POSTGRES_URL`` is unset and skips only on
 a developer machine.
@@ -71,6 +72,13 @@ def test_a_corrected_notice_reaches_both_tenants_stored_opportunities(
                 s, organization_id=org, table="opportunities", cursor=None, limit=500
             )["rows"]
             exported = {p for r in rows for p in _pairs(r["observed_evidence"])}
+            analyses = export_organization_page(
+                s, organization_id=org, table="signal_intelligence_records", cursor=None, limit=500
+            )["rows"]
+            assert analyses  # every signal here comes from a live source
+            exported |= {
+                (r["source"]["attribution"], r["source"]["licence_url"]) for r in analyses
+            }
             assert not s.dirty  # reading corrected nothing in the database
             return page, exported, {r["id"] for r in rows}
 

@@ -10,6 +10,10 @@ cannot be approved without settling it (review findings A-1 to A-4 on C-OGL-1).
 * **A-4** the operator list names notice and link over HTTP, and a non-empty link is followed
   from the register through the pipeline to the API and the export.
 
+And four points of the review of that change: exported intelligence records name their source
+(N-1), wording whose approval does not stand is not served (N-2), placeholders are no notice and
+no decision (N-3), and ``tos_url`` is any https URL, not the licence link's stricter rule (N-4).
+
 Every publisher, notice and link here is invented; ``APPROVED_SOURCES`` stays empty. No test
 says which wording satisfies a licence: that is a legal question.
 """
@@ -28,7 +32,7 @@ from sqlalchemy import select
 from app.connectors import replay as replay_mod
 from app.connectors import takedown as takedown_mod
 from app.connectors.content import is_public_https_link, safe_entry_url
-from app.connectors.notices import source_notice, with_current_notices
+from app.connectors.notices import with_current_notices
 from app.connectors.replay import CorpusError, capture_source
 from app.connectors.sources import LegalStatus, SourceRecord, registry_problems
 from app.db import seed as seed_mod
@@ -36,10 +40,11 @@ from app.intelligence.read_service import get_opportunity_intelligence
 from app.intelligence.records import SignalIntelligenceRecord
 from app.jobs.pipeline import _run
 from app.opportunities.models import Opportunity
-from app.organizations.models import Workspace
+from app.organizations.models import Organization, Workspace
 from app.privacy import export as export_mod
 from app.scouting_requests.models import ScoutRequest
 from app.signals.models import NormalizedSignal, RawSignal
+from app.tests._auth2_support import active_rate_limiter
 from app.tests.test_live_rss_connector import LIVE, _settings, gate, target
 from app.tests.test_real_data_replay import API, REPLAY_MARKET, TAKEN, World, _world
 from app.tests.test_source_attribution_reach import LICENCE, NOTICE, synthetic_record
@@ -68,13 +73,21 @@ def test_the_register_accepts_only_links_the_page_shows(case) -> None:
 
 
 def test_a_lookalike_letter_or_a_trailing_newline_is_not_a_public_link() -> None:
-    assert not is_public_https_link("https://Kelvin.example.test/")  # KELVIN SIGN
+    assert not is_public_https_link("https://\u212aelvin.example.test/")  # KELVIN SIGN
     assert not is_public_https_link("https://example.test/licence\n")
     assert not is_public_https_link(None)
     assert not is_public_https_link("https://example.test/" + "a" * 1000)
 
 
-@pytest.mark.parametrize("notice", ["", "   ", "-", "​", " \n"])
+#: N-3: slips that state nothing, as a notice or as the id of a decision.
+NOTHING_SAID = [
+    "", "   ", "-", "\u200b", "\u00a0\n", "\u3164\u3164\u3164\u3164", "x", "n/a", "N.A.", "TODO",
+    "todo: ask counsel", "TBC", "TBD - 2026", "xxx", "None", "Not applicable", "not required",
+    "(placeholder)",
+]
+
+
+@pytest.mark.parametrize("notice", NOTHING_SAID)
 def test_an_approved_source_without_a_notice_is_refused_with_the_reason(notice) -> None:
     # With and without a link: a link alone says nothing about which notice is owed.
     for licence_url in (None, LICENCE):
@@ -92,10 +105,42 @@ def test_no_notice_needed_is_an_explicit_named_decision() -> None:
     assert record.terms_record()["notice_not_required"] == "DEC-TEST-9"
     assert gate(_settings(**LIVE), [target(record)], market=record.markets[0])
 
-    [unnamed] = synthetic_record(attribution="", notice_not_required=" ").problems()
-    assert unnamed == "notice_not_required must name the decision that says so"
     [both] = synthetic_record(notice_not_required="DEC-TEST-9").problems()
     assert "contradict" in both
+
+
+@pytest.mark.parametrize("decision", [*NOTHING_SAID, "not needed", "yes", "7"])
+def test_a_decision_without_an_id_is_refused(decision) -> None:
+    record = synthetic_record(attribution="", notice_not_required=decision)
+    assert record.is_activatable() is False
+    [unnamed] = record.problems()
+    assert unnamed.startswith("notice_not_required must name the decision")
+
+
+def test_the_placeholder_rule_refuses_no_plausible_notice_or_decision_id() -> None:
+    """The rule is for slips only: nothing that could be meant as a notice or an id."""
+    for notice in (
+        "\u00a9 Examplia", "ABC", "Data: Examplia 2026", "None of this text may be changed.",
+        "Licence pending renewal, Examplia Ltd", "\u51fa\u5178\uff1a\u4f8b\u65b0\u805e",
+    ):
+        assert synthetic_record(attribution=notice).is_activatable(), notice
+    for decision in ("DEC-0001", "D-9", "#1234", "P6-D03", "LEGAL-12: no notice required"):
+        record = synthetic_record(attribution="", notice_not_required=decision)
+        assert record.is_activatable(), decision
+
+
+def test_the_terms_link_is_any_https_url() -> None:
+    """N-4: no page renders ``tos_url``, so it does not follow the licence link's rule."""
+    for tos_url in (
+        "https://example.test:443/terms", "https://example.test:8443/terms",
+        "https://xn--bcher-kva.example.test/terms", "https://a_b.example.test/terms",
+        "https://example.test/conditions-g\u00e9n\u00e9rales",
+    ):
+        assert synthetic_record(tos_url=tos_url).is_activatable(), tos_url
+        assert not synthetic_record(licence_url=tos_url).is_activatable(), tos_url
+    for tos_url in ("http://example.test/terms", "example.test/terms", "", "https://[bad"):
+        [problem] = synthetic_record(tos_url=tos_url).problems()
+        assert problem == "tos_url must be an https URL"
 
 
 def test_a_record_awaiting_approval_may_still_lack_its_notice() -> None:
@@ -196,9 +241,28 @@ def test_the_stored_notice_stands_when_the_register_settles_none(monkeypatch) ->
     ):
         _register(monkeypatch, *records)
         assert with_current_notices([STORED]) == [STORED]
-        assert source_notice(KEY, {}) == {
-            "publisher": None, "attribution": None, "licence_url": None
+        [bare] = with_current_notices([{"source_key": KEY}])
+        assert bare == {
+            "source_key": KEY, "publisher": None, "attribution": None, "licence_url": None
         }
+
+
+def test_wording_is_served_only_while_its_approval_stands(monkeypatch) -> None:
+    """N-2: a draft in a record set back to ``pending`` never replaces the notice in force."""
+    for overrides in (
+        {"legal_status": LegalStatus.PENDING},
+        {"legal_status": LegalStatus.REJECTED},
+        {"approval_reference": None},
+        {"approved_on": None},
+    ):
+        for enabled in (True, False):
+            draft = synthetic_record(attribution="Draft wording.", enabled=enabled, **overrides)
+            _register(monkeypatch, draft)
+            assert with_current_notices([STORED]) == [STORED], overrides
+    # Stopping a source withdraws no approval: its items keep the register's notice.
+    _register(monkeypatch, synthetic_record(enabled=False))
+    [entry] = with_current_notices([STORED])
+    assert entry["attribution"] == NOTICE
 
 
 def test_evidence_without_a_live_entry_never_reads_the_register(monkeypatch) -> None:
@@ -219,6 +283,7 @@ class Register:
 
     attribution: str = NOTICE
     licence_url: str | None = LICENCE
+    legal_status: LegalStatus = LegalStatus.APPROVED
     empty: bool = False
 
 
@@ -234,7 +299,8 @@ def register(monkeypatch) -> Register:
             replace(
                 t,
                 source=replace(
-                    t.source, attribution=state.attribution, licence_url=state.licence_url
+                    t.source, attribution=state.attribution, licence_url=state.licence_url,
+                    legal_status=state.legal_status,
                 ),
             )
             for t in original(*args, **kwargs)
@@ -247,8 +313,14 @@ def register(monkeypatch) -> Register:
 
 @pytest.fixture
 def world(register, tmp_path) -> Iterator[World]:
-    with _world(tmp_path) as w:
-        yield w
+    # Every request here counts against the process's one rate limit. Clearing it on both sides
+    # keeps these tests and the modules run next to them from spending each other's share.
+    active_rate_limiter()._hits.clear()
+    try:
+        with _world(tmp_path) as w:
+            yield w
+    finally:
+        active_rate_limiter()._hits.clear()
 
 
 def _live_details(w: World) -> dict[str, dict]:
@@ -287,6 +359,21 @@ def _stored_notices(w: World) -> set[tuple]:
             if "source_key" in e
         ]
     return {(e["attribution"], e["licence_url"]) for e in entries}
+
+
+def _analysed(w: World) -> tuple[set[tuple], list[dict]]:
+    """The notices on the exported intelligence records of live text, and the other records."""
+    with w.factory() as s:
+        live = set(
+            s.scalars(select(NormalizedSignal.id).where(NormalizedSignal.source_key.is_not(None)))
+        )
+    rows = _rows(w, "signal_intelligence_records")
+    quoted = [r for r in rows if r["normalized_signal_id"] in live]
+    assert quoted and all(r["facts"]["excerpt"] and r["source"]["publisher"] for r in quoted)
+    return (
+        {(r["source"]["attribution"], r["source"]["licence_url"]) for r in quoted},
+        [r for r in rows if r["normalized_signal_id"] not in live],
+    )
 
 
 def _analyse_a_live_signal(w: World, **overrides) -> str:
@@ -332,6 +419,7 @@ def test_a_corrected_notice_reaches_every_opportunity_that_already_exists(world,
     assert _page_notices(w) == _exported_notices(_rows(w, "opportunities")) == {old}
     source = w.get(panel)["intelligence"]["source"]
     assert (source["attribution"], source["licence_url"]) == old and source["publisher"]
+    assert _analysed(w)[0] == {old}
 
     register.attribution, register.licence_url = new
     # The same scout finds the same items again: the old cards are kept, with their old copy.
@@ -346,9 +434,22 @@ def test_a_corrected_notice_reaches_every_opportunity_that_already_exists(world,
     with w.factory() as db:
         index = export_mod.export_organization(db, organization_id=seed_mod.sid("org"))
     assert _exported_notices(index["tables"]["opportunities"]["rows"]) == {new}
+    # N-1: the exported analyses quote the same text; simulated text names no source.
+    notices, simulated = _analysed(w)
+    assert notices == {new}
+    assert simulated and all(r["source"] is None for r in simulated)
     source = w.get(panel)["intelligence"]["source"]
     assert (source["attribution"], source["licence_url"]) == new
     assert _stored_notices(w) == {old}  # serving rewrote nothing
+
+    # N-2: the record goes back to counsel with a draft in it. Nothing served shows the draft,
+    # only what each item was stored with: the first notice on the old cards, the corrected one
+    # on signals the second run collected.
+    register.attribution, register.legal_status = "Draft wording.", LegalStatus.PENDING
+    assert _page_notices(w) == _exported_notices(_rows(w, "opportunities")) == {old}
+    assert _analysed(w)[0] <= {old, new}
+    source = w.get(panel)["intelligence"]["source"]
+    assert (source["attribution"], source["licence_url"]) in {old, new}
 
 
 def test_the_notice_and_link_are_followed_from_the_register_to_the_operator_list(world):
@@ -419,24 +520,27 @@ def test_an_analysis_of_simulated_text_names_no_source(world):
     assert intel["intelligence"]["source"] is None
 
 
-def test_the_panel_never_reads_another_workspaces_signal(world):
+def test_neither_panel_nor_export_reads_another_tenants_signal(world):
     """The register is global, the signal that names the source is not: a record pointing at
-    another workspace's signal (which nothing should write) yields no source."""
+    another tenant's signal (which nothing should write) yields no source."""
     w = world
     with w.factory() as s:
-        other = Workspace(organization_id=seed_mod.sid("org"), name="Other", slug="other-notice")
+        org = Organization(name="Other", slug="other-notice")
+        s.add(org)
+        s.flush()
+        other = Workspace(organization_id=org.id, name="Other", slug="other-notice")
         s.add(other)
         s.flush()
         mine = s.scalar(select(NormalizedSignal).where(NormalizedSignal.source_key == TAKEN))
         raw = RawSignal(
-            organization_id=mine.organization_id, workspace_id=other.id,
+            organization_id=org.id, workspace_id=other.id,
             scout_request_id=mine.scout_request_id, source_type="rss_news", content="x",
             source_key=TAKEN, raw_metadata={},
         )
         s.add(raw)
         s.flush()
         foreign = NormalizedSignal(
-            organization_id=mine.organization_id, workspace_id=other.id,
+            organization_id=org.id, workspace_id=other.id,
             scout_request_id=mine.scout_request_id, raw_signal_id=raw.id, source_type="rss_news",
             excerpt="x", content_hash="foreign", source_key=TAKEN,
             ingest_metadata={"provenance": {"attribution": "Foreign notice"}},
@@ -448,3 +552,8 @@ def test_the_panel_never_reads_another_workspaces_signal(world):
     with w.factory() as s:
         payload = get_opportunity_intelligence(s, workspace_id=w.ws, opportunity_id=opp_id)
     assert payload is not None and payload.source is None
+    [row] = [
+        r for r in _rows(w, "signal_intelligence_records")
+        if r["normalized_signal_id"] == foreign_id
+    ]
+    assert row["source"] is None
