@@ -24,7 +24,7 @@ requires-python = ">=3.11,<3.14"
 #   pydantic / pydantic-settings — not needed; the DSN is read from os.environ directly.
 #   boto3       — the reader makes no AWS call and has no task role.
 dependencies = [
-    "psycopg[binary]==3.2.3",
+    "psycopg[binary]==3.3.10",
 ]
 
 [project.optional-dependencies]
