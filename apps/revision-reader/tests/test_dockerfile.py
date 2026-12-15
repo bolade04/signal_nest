@@ -202,7 +202,7 @@ def test_both_base_images_are_digest_pinned(directives):
 def test_final_base_digest_is_the_reviewed_distroless(code):
     assert (
         "gcr.io/distroless/python3-debian13@sha256:"
-        "7fa0d47901299aa0017c9ef24b8306f72567889977242dce2316b5cb81a06a1f"
+        "d8a7b1a5a8bacc87574b8e37fafaa834f87acfca20ee2cbeddda6f4c8fa4764d"
     ) in code
 
 
