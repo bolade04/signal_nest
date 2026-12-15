@@ -111,6 +111,7 @@ def _record(key: str) -> SourceRecord:
         feed_url=f"https://{key}.example/feed.xml",
         markets=(MARKET,),
         tos_url=f"https://{key}.example/terms",
+        attribution="Proof notice",
         approval_reference="DEC-PROOF-1",
         approved_on=date(2026, 1, 1),
         legal_status=LegalStatus.APPROVED,

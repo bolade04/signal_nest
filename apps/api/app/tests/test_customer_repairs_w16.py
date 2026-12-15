@@ -1224,6 +1224,7 @@ def _approved_target(key: str, market: str):
         feed_url=f"https://{key}.example/feed.xml",
         markets=(market,),
         tos_url=f"https://{key}.example/terms",
+        attribution="W16 proof notice",
         approval_reference="DEC-W16-FU3",
         approved_on=date(2026, 1, 1),
         legal_status=LegalStatus.APPROVED,

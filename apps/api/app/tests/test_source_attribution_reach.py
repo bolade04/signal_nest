@@ -1,16 +1,19 @@
-"""C-OGL-1: the source's licence notice reaches every customer-facing evidence surface.
+"""C-OGL-1: the source's licence notice reaches the observed evidence and the organization export.
 
 ``SourceRecord.attribution`` used to stop at the stored provenance: it was absent from
 ``terms_record()`` and from every observed-evidence entry, so a customer saw (at most) a
 publisher and a link. These tests pin where it goes now:
 
-* the operator terms record (``GET /internal/system/data-sources``) names the notice and link;
+* the operator terms record names the notice and link;
 * the live connector stamps both on each signal's provenance;
 * ``pipeline._evidence`` copies both onto every live evidence entry, and onto no other;
 * through the unmodified scout pipeline and the HTTP API, the opportunity detail's
   ``observed_evidence`` and the organization export (``opportunities`` carries the entry,
   ``raw_signals`` / ``normalized_signals`` carry the provenance) all hold the notice;
 * a takedown still removes an entry, notice and all.
+
+``test_source_notice_current`` covers what is served later: the register's current notice, the
+intelligence panel's notice, the operator list over HTTP and a non-empty licence link.
 
 The record below is **synthetic**: an invented publisher, an invented market, a reserved
 ``.test`` domain and an invented licence statement. It is not a candidate source and nothing
@@ -84,7 +87,8 @@ def test_the_terms_record_names_the_notice_and_its_link() -> None:
 
 def test_a_licence_link_must_be_https() -> None:
     assert synthetic_record().problems() == []
-    assert "licence_url must be an https URL" in synthetic_record(licence_url="http://l.test").problems()
+    [problem] = synthetic_record(licence_url="http://l.test").problems()
+    assert problem.startswith("licence_url must be an https URL")
     assert synthetic_record(licence_url="javascript:alert(1)").problems()
 
 
@@ -180,4 +184,3 @@ def test_the_operator_source_list_names_the_notice(world):
     records = [s.terms_record() for s in known_sources()]
     assert records and all(r["attribution"].startswith("Replayed capture ") for r in records)
     assert all("licence_url" in r for r in records)
-

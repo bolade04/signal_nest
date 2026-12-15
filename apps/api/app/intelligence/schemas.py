@@ -105,6 +105,17 @@ class IntelligenceProvenance(BaseModel):
     scoring_version: str
 
 
+class IntelligenceSource(BaseModel):
+    """Who published the text the record quotes, and the notice its licence asks for.
+
+    ``facts.excerpt`` and every ``evidence`` quote are that one source's words. Taken from the
+    public source register when served (:mod:`app.connectors.notices`)."""
+
+    publisher: str | None = None
+    attribution: str | None = None
+    licence_url: str | None = None
+
+
 class IntelligenceVersionInfo(BaseModel):
     analysis_version: str
     scoring_version: str
@@ -131,6 +142,8 @@ class IntelligencePayload(BaseModel):
     evidence: list[IntelligenceEvidenceItem] = []
     provenance: IntelligenceProvenance
     version: IntelligenceVersionInfo
+    #: ``null`` for text that came from no live source (fixture and simulated data).
+    source: IntelligenceSource | None = None
 
 
 class OpportunityIntelligenceResponse(BaseModel):

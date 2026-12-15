@@ -53,6 +53,7 @@ from app.audit.models import AuditLog
 from app.auth.models import AuthSession, EmailVerificationToken, PasswordResetToken
 from app.briefs.models import RecommendationBrief
 from app.capabilities.models import WorkspaceCapabilityOverride
+from app.connectors.notices import with_current_notices
 from app.core.errors import NotFoundError, ValidationDomainError
 from app.creative.models import CreativeDraft
 from app.db.clock import as_utc
@@ -523,6 +524,11 @@ def _page(
     if more:
         last = page[-1]
         next_cursor = encode_cursor(name, last["created_at"], last["id"])
+    if name == "opportunities":
+        # A copy of a source's text leaves with the notice the page shows for it today, not
+        # one corrected since it was stored. Signals keep the provenance recorded at fetch.
+        for row in page:
+            row["observed_evidence"] = with_current_notices(row["observed_evidence"])
     return [{k: _jsonable(v) for k, v in row.items()} for row in page], next_cursor
 
 

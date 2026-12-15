@@ -1035,8 +1035,9 @@ def _evidence(member: NormalizedSignal) -> dict:
         entry["source_key"] = member.source_key
         entry["publisher"] = provenance.get("publisher")
         entry["delivery"] = provenance.get("delivery")
-        # The licence notice rides with the item it covers (and is removed with it by a
-        # takedown, which filters on ``source_key``); an item never shows without it.
+        # The notice as it stood at collection, removed with the entry by a takedown (which
+        # filters on ``source_key``). What is served is the register's current notice; this
+        # copy is the fallback (app.connectors.notices).
         entry["attribution"] = provenance.get("attribution") or None
         entry["licence_url"] = provenance.get("licence_url") or None
     return entry

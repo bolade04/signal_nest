@@ -26,8 +26,10 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.connectors.notices import source_notice
 from app.core.logging import get_logger, log_event
 from app.intelligence.persistence import get_latest_for_opportunity
 from app.intelligence.records import SignalIntelligenceRecord
@@ -40,9 +42,11 @@ from app.intelligence.schemas import (
     IntelligenceProvenance,
     IntelligenceRelevance,
     IntelligenceScoreBreakdown,
+    IntelligenceSource,
     IntelligenceVersionInfo,
     ScoreFactor,
 )
+from app.signals.models import NormalizedSignal
 
 logger = get_logger("signalnest.intelligence.read")
 
@@ -202,6 +206,19 @@ def _map_record(record: SignalIntelligenceRecord) -> IntelligencePayload:
     )
 
 
+def _map_source(source_key: object, ingest_metadata: object) -> IntelligenceSource | None:
+    """The notice for the live source a record's text came from; ``None`` when there is none.
+
+    Not clipped like the other strings: the register is reviewed code, not a persisted row,
+    and half a licence notice would be a wrong one."""
+    if not isinstance(source_key, str) or not source_key:
+        return None
+    metadata = ingest_metadata if isinstance(ingest_metadata, dict) else {}
+    provenance = metadata.get("provenance")
+    stored = provenance if isinstance(provenance, dict) else {}
+    return IntelligenceSource(**source_notice(source_key, stored))
+
+
 def get_opportunity_intelligence(
     db: Session,
     *,
@@ -229,8 +246,19 @@ def get_opportunity_intelligence(
         )
         return None
 
+    # The record itself names no source; the signal it was made from does. Scoped to the
+    # workspace again, so the lookup cannot reach another tenant's signal on its own.
+    signal = db.execute(
+        select(NormalizedSignal.source_key, NormalizedSignal.ingest_metadata).where(
+            NormalizedSignal.id == record.normalized_signal_id,
+            NormalizedSignal.workspace_id == workspace_id,
+        )
+    ).one_or_none()
+
     try:
         payload = _map_record(record)
+        if signal is not None:
+            payload.source = _map_source(signal.source_key, signal.ingest_metadata)
     except Exception:
         # Fail safe: never surface a partial/again-untrusted object or a 500, and never
         # log the payload — only coarse versions + outcome.

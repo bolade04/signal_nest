@@ -26,6 +26,7 @@ import {
   StatusBadge,
 } from '@/components/common/badges';
 import { ScoreMeter } from '@/components/common/score-meter';
+import { SourceNotice } from '@/components/common/source-notice';
 import { ErrorState, LoadingRows } from '@/components/common/states';
 import { RequireWorkspace } from '@/components/layout/require-workspace';
 import { Badge } from '@/components/ui/badge';
@@ -56,12 +57,8 @@ function EvidenceItem({ item }: { item: Record<string, unknown> }) {
   const timestamp = str(item.timestamp) ?? str(item.created_at);
   // Source-supplied links pass the scheme allow-list or render no link at all.
   const url = safeExternalHref(item.source_url) ?? safeExternalHref(item.url);
-  // The source's licence notice (e.g. an open-licence attribution statement) and its link
-  // travel on the evidence entry; both render when present and the link passes the same
-  // scheme allow-list. The publisher is named beside the item it published.
+  // The publisher is named beside the item it published; its licence notice is below it.
   const publisher = str(item.publisher);
-  const attribution = str(item.attribution);
-  const licenceHref = safeExternalHref(item.licence_url);
 
   return (
     <li className="rounded-md border border-border bg-background p-3">
@@ -72,22 +69,7 @@ function EvidenceItem({ item }: { item: Record<string, unknown> }) {
         {publisher ? <span data-testid="evidence-publisher">Published by {publisher}</span> : null}
       </div>
       {excerpt ? <p className="text-sm text-foreground">{excerpt}</p> : null}
-      {attribution || licenceHref ? (
-        <p className="mt-1 text-xs text-muted-foreground" data-testid="evidence-attribution">
-          {attribution}
-          {attribution && licenceHref ? ' ' : null}
-          {licenceHref ? (
-            <a
-              href={licenceHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-primary hover:underline"
-            >
-              Licence
-            </a>
-          ) : null}
-        </p>
-      ) : null}
+      <SourceNotice publisher={publisher} attribution={str(item.attribution)} licenceUrl={item.licence_url} />
       {url ? (
         <a
           href={url}

@@ -28,6 +28,8 @@ from datetime import date
 from enum import StrEnum
 from urllib.parse import urlsplit
 
+from app.connectors.content import is_public_https_link
+
 
 def _is_ip_literal(host: str) -> bool:
     try:
@@ -36,6 +38,17 @@ def _is_ip_literal(host: str) -> bool:
         return False
     return True
 
+
+def _has_text(value: str | None) -> bool:
+    """Whether ``value`` says anything: spaces, dashes or invisible characters do not."""
+    return any(ch.isalnum() for ch in value or "")
+
+
+#: Said of every public link a record names (:func:`~app.connectors.content.is_public_https_link`).
+_LINK_RULE = (
+    "must be an https URL the page can show: https://host/path with an ordinary host name, "
+    "without credentials, a port, spaces or a backslash"
+)
 
 #: Stable source identifier: lowercase slug, safe for logs, URLs and a DB column.
 SOURCE_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -96,6 +109,10 @@ class SourceRecord:
     attribution: str = ""
     #: A public https link to the licence or attribution statement, shown with the notice.
     licence_url: str | None = None
+    #: The public decision / ticket id recording that this source's licence asks for no
+    #: notice. A blank ``attribution`` alone is refused at approval: it cannot be told from a
+    #: forgotten one.
+    notice_not_required: str | None = None
     #: Politeness floor for this source: never fetched more often than this.
     min_fetch_interval_seconds: float | None = None
 
@@ -114,7 +131,25 @@ class SourceRecord:
             out.append("source_key is not a lowercase slug")
         if self.connector != "rss_news":
             out.append("connector must be rss_news")
-        parts = urlsplit(self.feed_url)
+        out.extend(self._feed_url_problems())
+        if not self.markets or not all(normalize_market(m) for m in self.markets):
+            out.append("markets must name at least one market")
+        if not is_public_https_link(self.tos_url):
+            out.append(f"tos_url {_LINK_RULE}")
+        # A record still awaiting approval may lack its notice: the wording is part of what
+        # is being decided. From approval on (or once enabled) it must be settled.
+        if self.enabled or self.legal_status is LegalStatus.APPROVED:
+            out.extend(self.notice_problems())
+        else:
+            out.extend(self._licence_url_problems())
+        return out
+
+    def _feed_url_problems(self) -> list[str]:
+        out: list[str] = []
+        try:
+            parts = urlsplit(self.feed_url)
+        except ValueError:  # e.g. "https://[bad"
+            return ["feed_url must be an absolute https URL"]
         if parts.scheme != "https" or not parts.hostname:
             out.append("feed_url must be an absolute https URL")
         if parts.username or parts.password:
@@ -128,23 +163,52 @@ class SourceRecord:
             port = -1
         if port not in (None, 443):
             out.append("feed_url must use the default https port")
-        if not self.markets or not all(normalize_market(m) for m in self.markets):
-            out.append("markets must name at least one market")
-        if urlsplit(self.tos_url).scheme != "https":
-            out.append("tos_url must be an https URL")
-        if self.licence_url is not None and urlsplit(self.licence_url).scheme != "https":
-            out.append("licence_url must be an https URL")
+        return out
+
+    def _licence_url_problems(self) -> list[str]:
+        if self.licence_url is None or is_public_https_link(self.licence_url):
+            return []
+        return [f"licence_url {_LINK_RULE}"]
+
+    def notice_problems(self) -> list[str]:
+        """Why the record does not settle what notice its items carry; empty when it does.
+
+        It asks only that a notice, or the decision that none is needed, was written down.
+        Whether the wording satisfies the licence is a legal question no check here answers.
+        """
+        out: list[str] = []
+        has_notice = _has_text(self.attribution)
+        if self.notice_not_required is not None:
+            if not _has_text(self.notice_not_required):
+                out.append("notice_not_required must name the decision that says so")
+            if has_notice:
+                out.append("attribution and notice_not_required contradict each other")
+        elif not has_notice:
+            out.append(
+                "attribution is blank: record the notice the licence requires, or in "
+                "notice_not_required the decision that it requires none"
+            )
+        return out + self._licence_url_problems()
+
+    def activation_problems(self) -> list[str]:
+        """Every reason the record may not run; empty exactly when it may."""
+        out: list[str] = []
+        if not self.enabled:
+            out.append("enabled is not set")
+        if self.legal_status is not LegalStatus.APPROVED:
+            out.append("legal_status is not approved")
+        if not self.approval_reference:
+            out.append("approval_reference is missing")
+        if self.approved_on is None:
+            out.append("approved_on is missing")
+        out.extend(self.problems())
+        out.extend(p for p in self.notice_problems() if p not in out)
         return out
 
     def is_activatable(self) -> bool:
-        """True only for an enabled, well-formed record with a dated approval."""
-        return (
-            self.enabled
-            and self.legal_status is LegalStatus.APPROVED
-            and bool(self.approval_reference)
-            and self.approved_on is not None
-            and not self.problems()
-        )
+        """True only for an enabled, well-formed record with a dated approval and a settled
+        licence notice."""
+        return not self.activation_problems()
 
     def terms_record(self) -> dict:
         """The public provenance / ToS record (P6-PRIV-4), as plain JSON values."""
@@ -164,6 +228,7 @@ class SourceRecord:
             "enabled": self.enabled,
             "attribution": self.attribution,
             "licence_url": self.licence_url,
+            "notice_not_required": self.notice_not_required,
         }
 
 

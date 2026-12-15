@@ -84,8 +84,12 @@ class DataSourceOut(BaseModel):
     #: The licence's required notice and its link, as recorded for the source.
     attribution: str | None = None
     licence_url: str | None = None
+    #: The decision recording that the licence asks for no notice, when ``attribution`` is blank.
+    notice_not_required: str | None = None
     #: Enabled, approved and well formed (live egress still needs the global switch).
     activatable: bool
+    #: Why it is not activatable, one sentence per reason; empty when it is.
+    activation_problems: list[str] = Field(default_factory=list)
     takedown: TakedownOut | None
     #: Signals the database holds for this source, counted at request time.
     stored: dict[str, int]
@@ -210,6 +214,7 @@ def list_data_sources(
             DataSourceOut(
                 **record,
                 activatable=source.is_activatable(),
+                activation_problems=source.activation_problems(),
                 takedown=_takedown_out(takedowns.pop(source.source_key, None), cases),
                 stored=source_signal_counts(db, source.source_key),
             )

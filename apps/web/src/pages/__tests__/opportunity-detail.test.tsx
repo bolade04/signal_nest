@@ -62,6 +62,7 @@ describe('opportunity detail', () => {
       expect(anchor.getAttribute('href')).not.toMatch(/^(javascript|data):/i);
     }
   });
+
   // A synthetic, invented source: no real publisher, licence statement or market.
   const withNotice = (extra: Record<string, unknown>) =>
     http.get(`*${API_PREFIX}/workspaces/:ws/opportunities/:id`, async ({ request }) => {
@@ -88,9 +89,51 @@ describe('opportunity detail', () => {
     await screen.findByRole('heading', { name: /Dallas customers want faster delivery 1/i });
 
     expect(screen.getByTestId('evidence-publisher')).toHaveTextContent('Published by Examplia Gazette Ltd (synthetic)');
-    const notice = screen.getByTestId('evidence-attribution');
+    const notice = screen.getByTestId('source-notice');
     expect(notice).toHaveTextContent('Contains synthetic test information licensed under the Example Licence 1.0.');
-    expect(within(notice).getByRole('link', { name: 'Licence' })).toHaveAttribute('href', 'https://licence.example.test/1.0');
+    const link = within(notice).getByRole('link', {
+      name: 'Licence for Examplia Gazette Ltd (synthetic) (opens in a new tab)',
+    });
+    expect(link).toHaveAttribute('href', 'https://licence.example.test/1.0');
+    // A new tab that can neither reach back into this one nor learn its address.
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    // Inside a sentence, colour alone would not mark it as a link.
+    expect(link).toHaveClass('underline');
+  });
+
+  it('gives the licence links of two publishers on one page different names', async () => {
+    const entry = (publisher: string, licence: string) => ({
+      source_type: 'rss_news',
+      excerpt: `Text from ${publisher}.`,
+      source_key: publisher.toLowerCase(),
+      publisher,
+      attribution: 'Synthetic notice.',
+      licence_url: licence,
+    });
+    server.use(
+      http.get(`*${API_PREFIX}/workspaces/:ws/opportunities/:id`, async ({ request }) => {
+        const original = await getResponse(handlers, request);
+        const body = (await original!.json()) as Record<string, unknown>;
+        return HttpResponse.json({
+          ...body,
+          observed_evidence: [
+            entry('Alpha', 'https://alpha.example.test/licence'),
+            entry('Beta', 'https://beta.example.test/licence'),
+            { ...entry('Gamma', 'https://gamma.example.test/licence'), publisher: null, attribution: null },
+          ],
+        });
+      }),
+    );
+    const screen = renderApp(<App />, { route: '/opportunities/opp-loc-dallas-0' });
+    await screen.findByRole('heading', { name: /Dallas customers want faster delivery 1/i });
+
+    const links = screen.getAllByRole('link', { name: /^licence/i });
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Licence for Alpha (opens in a new tab)', 'https://alpha.example.test/licence'],
+      ['Licence for Beta (opens in a new tab)', 'https://beta.example.test/licence'],
+      ['Licence for this source (opens in a new tab)', 'https://gamma.example.test/licence'],
+    ]);
   });
 
   it('keeps the notice text but renders no link for a licence_url outside the allow-list', async () => {
@@ -98,7 +141,7 @@ describe('opportunity detail', () => {
     const screen = renderApp(<App />, { route: '/opportunities/opp-loc-dallas-0' });
     await screen.findByRole('heading', { name: /Dallas customers want faster delivery 1/i });
 
-    const notice = screen.getByTestId('evidence-attribution');
+    const notice = screen.getByTestId('source-notice');
     expect(notice).toHaveTextContent('Synthetic notice.');
     expect(within(notice).queryByRole('link')).toBeNull();
   });
@@ -107,6 +150,6 @@ describe('opportunity detail', () => {
     const screen = renderApp(<App />, { route: '/opportunities/opp-loc-dallas-0' });
     await screen.findByRole('heading', { name: /Dallas customers want faster delivery 1/i });
     expect(screen.queryByTestId('evidence-publisher')).toBeNull();
-    expect(screen.queryByTestId('evidence-attribution')).toBeNull();
+    expect(screen.queryByTestId('source-notice')).toBeNull();
   });
 });
