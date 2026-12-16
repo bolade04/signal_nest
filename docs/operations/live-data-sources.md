@@ -147,7 +147,8 @@ simulated path or `not_covered` (the replay seed sets it for its own process).
   signals, their location evidence and intelligence records **in every tenant**, deletes
   every opportunity built only from that source **together with the customers' feedback on
   it** (and its scores and validation evidence), removes the source's entries from mixed
-  opportunities' evidence, and writes **one audit entry in each affected workspace**
+  opportunities' evidence together with every claim warning on those cards that quotes source
+  text (a warning cannot be tied to one source, so all of them go), and writes **one audit entry in each affected workspace**
   (`data_source.taken_down`, actor = the operator, `reason` = one fixed generic sentence,
   `context` = exactly `{source_key, case_id, repeat, opportunities_deleted,
   opportunities_redacted}` — the removed ids — and the counts in `new_state`). The

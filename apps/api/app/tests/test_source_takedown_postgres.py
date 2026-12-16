@@ -38,6 +38,7 @@ from app.connectors.takedown import (
 )
 from app.core.config import get_settings
 from app.core.enums import ScoutRequestStatus
+from app.db.models import Base
 from app.jobs.pipeline import _run
 from app.locations.models import BusinessLocation
 from app.opportunities.models import Opportunity
@@ -256,3 +257,90 @@ def test_a_takedown_waits_for_a_run_that_is_writing_the_source(pg_factory):
     finally:
         for session in (run, other_run, take):
             session.close()
+
+
+# --------------------------------------------------------------------------- #
+# C-TAKEDOWN-1: the rewritten warning columns on the production engine
+# --------------------------------------------------------------------------- #
+#: A marker placed inside the verbatim span ``competitor_attack`` quotes, so a database-wide
+#: sweep can prove which copy of the taken-down source's words is left behind.
+WARN_MARK = "tkd1pgmarker"
+WARN_TEXT = (
+    f"Regulars say they {WARN_MARK} stopped coming to the cafe because the big chain "
+    "ignore every complaint about the queue."
+)
+
+
+def _mixed_card_id(factory) -> str:
+    """One opportunity that cites the taken-down source *and* another: the redacted shape."""
+    with factory() as s:
+        for opp in s.scalars(select(Opportunity)):
+            keys = {e.get("source_key") for e in opp.observed_evidence}
+            if TAKEN in keys and len(keys) > 1:
+                return opp.id
+    raise AssertionError("the replay corpus produced no mixed card")
+
+
+def test_the_rewritten_warning_columns_read_back_as_written_on_postgresql(
+    pg_factory, replay_settings
+):
+    """P6-PRIV-4 / C-TAKEDOWN-1 on PostgreSQL.
+
+    The SQLite module (``test_source_takedown_warnings``) proves the policy; this proves the
+    **write** on the production engine: ``claims_warnings`` (``json`` array) and ``risk_note``
+    (``text``) are rewritten inside the purge's transaction and must read back in a new session
+    exactly as written, through psycopg's adapter -- a list that is still a list, not a string,
+    with the taken-down source's span gone from both columns and from every other column of
+    every table.
+
+    The warnings are planted by the real :func:`check_claim_safety` over text that carries a
+    marker, because the replay corpus is not guaranteed to trip a claim pattern; everything
+    else in the world is the real pipeline's output.
+    """
+    from app.claims.engine import check_claim_safety
+
+    _tenant_run(pg_factory, "tenant-warn")
+    card_id = _mixed_card_id(pg_factory)
+    planted = list(check_claim_safety(WARN_TEXT, "healthcare", ["miracle tonic"]).warnings)
+    assert any(WARN_MARK in w for w in planted), planted
+    kept_forms = [w for w in planted if not w.startswith("Detected ")]
+
+    with pg_factory() as s:
+        card = s.get(Opportunity, card_id)
+        card.claims_warnings = planted
+        card.risk_note = "; ".join(planted)
+        s.commit()
+    with pg_factory() as s:  # the plant itself round-tripped, so the premise is measured
+        card = s.get(Opportunity, card_id)
+        assert isinstance(card.claims_warnings, list)
+        assert any(WARN_MARK in w for w in card.claims_warnings)
+
+    with pg_factory() as s:
+        result = takedown_source(
+            s, source_key=TAKEN, reason="PG warning proof", external_reference="TKD-PG-W",
+            actor_user_id=None,
+        )
+        s.commit()
+    assert result.verified
+    assert result.purged["warnings_dropped"] >= 1
+
+    with pg_factory() as s:  # an independent read-back in a new session
+        card = s.get(Opportunity, card_id)
+        assert card is not None, "a mixed card is redacted, never deleted"
+        assert isinstance(card.claims_warnings, list), type(card.claims_warnings)
+        assert card.claims_warnings == kept_forms
+        assert card.risk_note == "; ".join(kept_forms)
+        assert all(e.get("source_key") != TAKEN for e in card.observed_evidence)
+        # The count round-tripped through the suppression row's own ``json`` column.
+        [row] = s.scalars(select(SourceTakedown)).all()
+        assert row.purge_summary["warnings_dropped"] == result.purged["warnings_dropped"]
+
+    # The span is in no column of any table, on the real engine.
+    with pg_factory() as s:
+        hits = []
+        for table in Base.metadata.sorted_tables:
+            for found in s.execute(select(*table.c)).all():
+                for column, value in found._mapping.items():
+                    if WARN_MARK in str(value):
+                        hits.append(f"{table.name}.{column}")
+        assert sorted(set(hits)) == []
