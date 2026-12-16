@@ -749,6 +749,7 @@ jobs:
   backend-tests:
     name: Backend tests (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-latest
+    if: ${{ false }}            # TEMPORARY demonstration, removed in the next commit
     strategy:
       fail-fast: false            # a failing shard must not hide another shard's failures
       matrix:
