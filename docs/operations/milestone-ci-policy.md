@@ -20,6 +20,10 @@ activation checkpoint holds the integration queue (see [Activation](#activation-
   up to date; approval, last-push approval and thread resolution unchanged). A milestone run never substitutes for
   pull-request checks; its jobs carry the `Milestone full suite /` prefix, so they cannot satisfy or block a
   required context.
+- *(2026-12-15)* `ci.yml` also carries helper jobs: `Backend checks` and the `Backend tests (shard K of 4)` jobs, which
+  the required **Backend quality** joins and vouches for (`docs/testing.md`). They are not required contexts. In a
+  milestone run they appear under the same prefix; the verifier reads the seven required jobs, and **Backend quality**
+  succeeds only if every helper job of the same run did.
 - **After every merge into `main`** the coordinator verifies the merge commit (sole parent, tree, patch) and the
   **Main short check** runs against that exact commit: the Integration smoke job's steps verbatim — a fresh API
   venv from the hash locks, scanned as installed and gated (CRITICAL fails, exactly the locks, vendored packages

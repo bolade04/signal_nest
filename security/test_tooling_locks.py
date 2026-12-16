@@ -5,13 +5,13 @@ the system interpreter's Gate 4N PyYAML from scripts/requirements-gate-hashes.tx
 from apps/revision-reader/requirements-toolcache-pip.txt (GHSA-6q48-6c7w-9gw2: the toolcache's bundled pip
 vendors its own certifi, so it is replaced from a lock before anything else enters the prefix), and keeps one
 unhashed line (`.reader-venv/bin/pip install -r scripts/requirements-gate.txt`, pinned byte-exactly by
-tests/test_i28bh_e2_ci_guard_repairs.py) that is a no-op only while every PyYAML pin agrees. The four jobs
+tests/test_i28bh_e2_ci_guard_repairs.py) that is a no-op only while every PyYAML pin agrees. The six jobs
 that create the API venv install pip and the setuptools build backend from apps/api/requirements-bootstrap.txt,
-and Backend quality installs its lock toolchain (.locktools) from apps/api/requirements-locktools.txt (P6-CI-6
+and Backend checks installs its lock toolchain (.locktools) from apps/api/requirements-locktools.txt (P6-CI-6
 coverage gaps, operator order 2026-10-20). These assertions keep that true, keep every requirement hashed, keep
 the locks covering what the reader and the API declare and build with, keep the bootstrap pins equal to the
 reader tooling lock's and the lock toolchain equal to the documented one, and pin every installer-shaped line
-of EVERY job of ci.yml (all six run security gates since the coverage-gap tranche): any line
+of EVERY job of ci.yml: any line
 (backslash continuations joined) that invokes pip, pipx, ensurepip, venv, uv, conda, poetry, npm, gem, cargo,
 apt and the like as a command, as `-m <module>` or from a `bin/` directory, upgrades a venv's seed packages,
 pipes a download into a shell or runs `setup.py install`. A new one, or a changed one, fails here until reviewed.
@@ -44,6 +44,14 @@ INSTALLER_LINE = re.compile(rf"(?:^|[\s;&|(`$\"'=]|/bin/)(?:{INSTALLER_TOOLS})(?
 API_VENV_INVENTORY = {
     "run: apps/api/.venv/bin/python -m pip inspect > security-reports/api-venv-installed-final.json",
 }
+# The install of the API venv by the jobs that run or join the API test shards: backend-checks' lines, nothing else.
+API_VENV_LOGGED_INSTALL = {
+    "cache: pip",
+    "python -m venv --clear apps/api/.venv",
+    "apps/api/.venv/bin/python -m pip install --isolated --require-hashes --only-binary :all: --no-deps -r apps/api/requirements-bootstrap.txt 2>&1 | tee ci-logs/pip-install.log",
+    "apps/api/.venv/bin/pip install --isolated --require-hashes --only-binary :all: -r apps/api/requirements-dev.txt 2>&1 | tee -a ci-logs/pip-install.log",
+    "apps/api/.venv/bin/pip install --no-deps --no-build-isolation -e apps/api 2>&1 | tee -a ci-logs/pip-install.log",
+}
 INSTALL_PREFIX_PIP = "python3 -m pip install --isolated --require-hashes --only-binary :all: --no-deps -r apps/revision-reader/requirements-toolcache-pip.txt"
 ALLOWED_INSTALLER_LINES = {
     "frontend-quality": {
@@ -62,7 +70,7 @@ ALLOWED_INSTALLER_LINES = {
         "apps/api/.venv/bin/python -m pip inspect > security-reports/api-venv-installed.json",
         "run: npm run e2e:install --workspace apps/web 2>&1 | tee ci-logs/frontend-e2e-install.log",
     } | API_VENV_INVENTORY,
-    "backend-quality": {
+    "backend-checks": {
         "cache: pip",
         "python -m venv --clear apps/api/.venv",
         "apps/api/.venv/bin/python -m pip install --isolated --require-hashes --only-binary :all: --no-deps -r apps/api/requirements-bootstrap.txt 2>&1 | tee ci-logs/pip-install.log",
@@ -78,6 +86,8 @@ ALLOWED_INSTALLER_LINES = {
         "apps/api/.venv/bin/python -m pip inspect > security-reports/api-venv-installed-final.json",
         ".locktools/bin/python -m pip inspect > security-reports/locktools-installed-final.json",
     },
+    "backend-tests": API_VENV_LOGGED_INSTALL | {"run: apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json"},
+    "backend-quality": API_VENV_LOGGED_INSTALL | {"run: apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json"},
     "migration-and-contract": {
         "cache: npm",
         "cache: pip",
@@ -233,7 +243,7 @@ class ToolingLocks(unittest.TestCase):
         self.assertNotIn('"pip==25.1.1" "pip-tools==7.5.2"', text)
         self.assertNotIn('"pip==26.2.2" "pip-tools==7.6.2"', text)
         self.assertNotIn("--no-deps -e apps/api\n", text)
-        for job in ("frontend-quality", "backend-quality", "migration-and-contract", "integration-smoke"):
+        for job in ("frontend-quality", "backend-checks", "backend-tests", "backend-quality", "migration-and-contract", "integration-smoke"):
             with self.subTest(job):
                 body = job_text(text, job)
                 self.assertEqual(body.count("-r apps/api/requirements-bootstrap.txt"), 1)
