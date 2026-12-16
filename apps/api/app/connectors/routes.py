@@ -81,6 +81,9 @@ class DataSourceOut(BaseModel):
     approved_on: str | None
     legal_status: str | None
     enabled: bool
+    #: The licence's required notice and its link, as recorded for the source.
+    attribution: str | None = None
+    licence_url: str | None = None
     #: Enabled, approved and well formed (live egress still needs the global switch).
     activatable: bool
     takedown: TakedownOut | None

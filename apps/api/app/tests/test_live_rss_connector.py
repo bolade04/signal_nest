@@ -804,7 +804,7 @@ def test_the_terms_record_is_public_and_complete() -> None:
     assert set(terms) == {
         "source_key", "connector", "display_name", "publisher", "feed_url", "markets",
         "tos_url", "robots_url", "robots_disposition", "approval_reference", "approved_on",
-        "legal_status", "enabled",
+        "legal_status", "enabled", "attribution", "licence_url",
     }
     assert terms["approved_on"] == "2026-10-20" and terms["legal_status"] == "approved"
 
