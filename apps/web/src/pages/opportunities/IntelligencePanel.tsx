@@ -8,8 +8,10 @@ import type {
   IntelligencePayload,
   IntelligenceRelevance,
   IntelligenceScoreBreakdown,
+  IntelligenceSource,
 } from '@/api/types';
 import { ScoreMeter } from '@/components/common/score-meter';
+import { SourceNotice } from '@/components/common/source-notice';
 import { ErrorState } from '@/components/common/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -52,7 +54,26 @@ function AttributeRow({ label, attr }: { label: string; attr: InferredAttribute 
   );
 }
 
-function FactsSection({ facts }: { facts: IntelligenceFacts }) {
+/** Who published the words quoted above it, and their licence notice. Nothing for fixture data. */
+function QuotedSource({ source }: { source: IntelligenceSource | null | undefined }) {
+  if (!source) return null;
+  return (
+    <div>
+      {source.publisher ? (
+        <p className="text-xs text-muted-foreground">Published by {source.publisher}</p>
+      ) : null}
+      <SourceNotice publisher={source.publisher} attribution={source.attribution} licenceUrl={source.licence_url} />
+    </div>
+  );
+}
+
+function FactsSection({
+  facts,
+  source,
+}: {
+  facts: IntelligenceFacts;
+  source: IntelligenceSource | null | undefined;
+}) {
   const rows: [string, string][] = [
     ['Source type', titleCase(facts.source_type)],
     ...(facts.market ? ([['Market', facts.market]] as [string, string][]) : []),
@@ -77,6 +98,7 @@ function FactsSection({ facts }: { facts: IntelligenceFacts }) {
           {facts.excerpt}
         </p>
       ) : null}
+      {facts.excerpt ? <QuotedSource source={source} /> : null}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
         {rows.map(([k, v]) => (
           <div key={k} className="flex flex-col">
@@ -186,7 +208,13 @@ function ScoreSection({ score }: { score: IntelligenceScoreBreakdown }) {
   );
 }
 
-function EvidenceSection({ evidence }: { evidence: IntelligenceEvidenceItem[] }) {
+function EvidenceSection({
+  evidence,
+  source,
+}: {
+  evidence: IntelligenceEvidenceItem[];
+  source: IntelligenceSource | null | undefined;
+}) {
   const [expanded, setExpanded] = useState(false);
   if (!evidence.length) return null;
   const visible = expanded ? evidence : evidence.slice(0, EVIDENCE_PREVIEW);
@@ -206,6 +234,7 @@ function EvidenceSection({ evidence }: { evidence: IntelligenceEvidenceItem[] })
           </li>
         ))}
       </ul>
+      <QuotedSource source={source} />
       {evidence.length > EVIDENCE_PREVIEW ? (
         <Button
           variant="ghost"
@@ -291,10 +320,10 @@ function IntelligenceBody({
       <Separator />
       <RelevanceSection relevance={payload.relevance} />
       <Separator />
-      <FactsSection facts={payload.facts} />
+      <FactsSection facts={payload.facts} source={payload.source} />
       <Separator />
       <InferenceSection inference={payload.inference} />
-      <EvidenceSection evidence={payload.evidence} />
+      <EvidenceSection evidence={payload.evidence} source={payload.source} />
       <Separator />
       <ScoreSection score={payload.score} />
       <Separator />

@@ -86,9 +86,37 @@ def safe_entry_url(url: str | None) -> str | None:
     url = url.strip()
     if len(url) > MAX_URL_CHARS or _CONTROL.search(url) or " " in url:
         return None
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # e.g. "https://[bad": one unreadable link, never the whole feed
+        return None
     if parts.scheme not in {"http", "https"} or not parts.hostname:
         return None
     if parts.username or parts.password or "@" in parts.netloc:
         return None
     return url
+
+
+#: One dotted ASCII host name whose last label starts with a letter (so it is never read as an
+#: IP address) and that uses no ``xn--`` label, then an optional printable-ASCII rest without a
+#: backslash. Python and a browser read every such URL the same way.
+_HOST_LABEL = r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_PUBLIC_LINK = re.compile(
+    rf"https://(?:{_HOST_LABEL}\.)+(?=[a-z]){_HOST_LABEL}(?:[/?#][!-\[\]-~]*)?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def is_public_https_link(url: object) -> bool:
+    """Whether ``url`` is an https link the web page is certain to render and open as written.
+
+    For links *we* write in the source register, where a link the page drops would hide a
+    licence without a word. The page decides with ``safeExternalHref``
+    (``apps/web/src/lib/links.ts``); this is deliberately the narrower of the two, and both
+    suites run the one case table ``apps/web/src/test/fixtures/external-link-cases.json`` so
+    that neither can drift into accepting here what the page refuses there. Feed items' own
+    links keep the wider :func:`safe_entry_url`: losing one hides nothing we owe.
+    """
+    return (
+        isinstance(url, str) and len(url) <= MAX_URL_CHARS and bool(_PUBLIC_LINK.fullmatch(url))
+    )

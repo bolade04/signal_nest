@@ -101,6 +101,7 @@ export type IntelligenceRelevance = S['IntelligenceRelevance'];
 export type IntelligenceScoreBreakdown = S['IntelligenceScoreBreakdown'];
 export type IntelligenceEvidenceItem = S['IntelligenceEvidenceItem'];
 export type IntelligenceProvenance = S['IntelligenceProvenance'];
+export type IntelligenceSource = S['IntelligenceSource'];
 export type IntelligenceVersionInfo = S['IntelligenceVersionInfo'];
 export type ScoreFactor = S['ScoreFactor'];
 

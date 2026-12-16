@@ -330,6 +330,7 @@ class LiveRssConnector(SourceConnector):
             "tos_url": target.source.tos_url,
             "approval_reference": target.source.approval_reference,
             "attribution": target.source.attribution,
+            "licence_url": target.source.licence_url,
             "feed_sha256": feed.sha256,
             "synthetic": target.is_simulated,
             **dict(target.provenance),

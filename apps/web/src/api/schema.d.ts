@@ -3681,10 +3681,14 @@ export interface components {
         DataSourceOut: {
             /** Activatable */
             activatable: boolean;
+            /** Activation Problems */
+            activation_problems?: string[];
             /** Approval Reference */
             approval_reference: string | null;
             /** Approved On */
             approved_on: string | null;
+            /** Attribution */
+            attribution?: string | null;
             /** Connector */
             connector: string | null;
             /** Display Name */
@@ -3695,8 +3699,12 @@ export interface components {
             feed_url: string | null;
             /** Legal Status */
             legal_status: string | null;
+            /** Licence Url */
+            licence_url?: string | null;
             /** Markets */
             markets: string[];
+            /** Notice Not Required */
+            notice_not_required?: string | null;
             /** Publisher */
             publisher: string | null;
             /** Robots Disposition */
@@ -4402,6 +4410,7 @@ export interface components {
             rationale?: string | null;
             relevance: components["schemas"]["IntelligenceRelevance"];
             score: components["schemas"]["IntelligenceScoreBreakdown"];
+            source?: components["schemas"]["IntelligenceSource"] | null;
             version: components["schemas"]["IntelligenceVersionInfo"];
         };
         /**
@@ -4461,6 +4470,21 @@ export interface components {
             total: number;
             /** Version */
             version: string;
+        };
+        /**
+         * IntelligenceSource
+         * @description Who published the text the record quotes, and the notice its licence asks for.
+         *
+         *     ``facts.excerpt`` and every ``evidence`` quote are that one source's words. Taken from the
+         *     public source register when served (:mod:`app.connectors.notices`).
+         */
+        IntelligenceSource: {
+            /** Attribution */
+            attribution?: string | null;
+            /** Licence Url */
+            licence_url?: string | null;
+            /** Publisher */
+            publisher?: string | null;
         };
         /** IntelligenceVersionInfo */
         IntelligenceVersionInfo: {

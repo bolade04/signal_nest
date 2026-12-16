@@ -1,8 +1,9 @@
 import { within, type RenderResult } from '@testing-library/react';
-import { delay, http, HttpResponse } from 'msw';
+import { delay, getResponse, http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { API_PREFIX } from '@/api/config';
 import { App } from '@/App';
+import { handlers } from '@/test/handlers';
 import { server } from '@/test/server';
 import { renderApp } from '@/test/utils';
 
@@ -103,6 +104,58 @@ describe('opportunity intelligence panel', () => {
     expect(disclosure).toHaveAttribute('aria-expanded', 'true');
     expect(panel.getByText(/analysis version/i)).toBeInTheDocument();
     expect(panel.getByText('deterministic')).toBeInTheDocument();
+  });
+
+  // A synthetic, invented source: no real publisher or licence statement.
+  const withSource = (source: Record<string, unknown> | null, evidence?: unknown[]) =>
+    http.get(P('/workspaces/:ws/opportunities/:id/intelligence'), async ({ request }) => {
+      const original = await getResponse(handlers, request);
+      const body = (await original!.json()) as { intelligence: Record<string, unknown> };
+      return HttpResponse.json({
+        ...body,
+        intelligence: { ...body.intelligence, source, ...(evidence ? { evidence } : {}) },
+      });
+    });
+  const SOURCE = {
+    publisher: 'Examplia Gazette Ltd (synthetic)',
+    attribution: 'Contains synthetic test information licensed under the Example Licence 1.0.',
+    licence_url: 'https://licence.example.test/1.0',
+  };
+
+  it("shows the source's notice and licence link wherever it shows the source's words", async () => {
+    server.use(withSource(SOURCE));
+    const screen = await renderPanel('opp-loc-dallas-0');
+    const panel = panelOf(screen);
+
+    for (const name of [/observed facts/i, /^evidence$/i]) {
+      const section = within((await panel.findByRole('heading', { name })).closest('section')!);
+      expect(section.getByText('Published by Examplia Gazette Ltd (synthetic)')).toBeInTheDocument();
+      const notice = section.getByTestId('source-notice');
+      expect(notice).toHaveTextContent(SOURCE.attribution);
+      expect(
+        within(notice).getByRole('link', { name: /^licence for examplia gazette ltd/i }),
+      ).toHaveAttribute('href', SOURCE.licence_url);
+    }
+  });
+
+  it('keeps the notice under the excerpt when nothing is quoted', async () => {
+    server.use(withSource({ ...SOURCE, licence_url: 'javascript:alert(1)' }, []));
+    const screen = await renderPanel('opp-loc-dallas-0');
+    const panel = panelOf(screen);
+
+    const notice = await panel.findByTestId('source-notice');
+    expect(notice).toHaveTextContent(SOURCE.attribution);
+    expect(within(notice).queryByRole('link')).toBeNull();
+  });
+
+  it('names no source for text that has none (fixture and simulated data)', async () => {
+    server.use(withSource(null));
+    const screen = await renderPanel('opp-loc-dallas-0');
+    const panel = panelOf(screen);
+
+    await panel.findByRole('heading', { name: /observed facts/i });
+    expect(panel.queryByText(/^published by/i)).toBeNull();
+    expect(panel.queryByTestId('source-notice')).toBeNull();
   });
 
   it('shows a neutral empty state when no intelligence is persisted', async () => {
