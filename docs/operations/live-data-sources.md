@@ -129,10 +129,10 @@ both, or with a licence link the page would drop has a problem: the reviewed pul
 fails its tests (`registry_problems`) with the reason, the source is never fetched, and
 `GET /api/v1/internal/system/data-sources` lists every reason in `activation_problems` (empty
 exactly when `activatable` is true). A record still `pending` may leave the notice blank while
-its wording is being decided. Obvious placeholders count as blank: fewer than three letters or
-digits (`n/a`, `x`), text that begins with `TODO`, `TBC`, `TBD`, `TBA`, `FIXME` or `XXX`, and
-bare `none`, `pending`, `not applicable` and the like; a `notice_not_required` without a number
-names no decision. Beyond that no check judges the wording: whether it satisfies the licence is a
+its wording is being decided. Obvious placeholders count as blank: fewer than two letters or
+digits, bare `n/a`, `none`, `pending`, `not applicable` and the like, and a note such as `TBC`,
+`todo: ask counsel` or `TODO add the notice` (but not a notice that starts `Todo el contenido` or
+`TBC News`). A `notice_not_required` without a number names no decision. Beyond that no check judges the wording: whether it satisfies the licence is a
 legal question.
 
 **Correcting a notice** is the same reviewed change to the record, and nothing else. The

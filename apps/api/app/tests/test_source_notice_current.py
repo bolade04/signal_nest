@@ -83,7 +83,7 @@ def test_a_lookalike_letter_or_a_trailing_newline_is_not_a_public_link() -> None
 NOTHING_SAID = [
     "", "   ", "-", "\u200b", "\u00a0\n", "\u3164\u3164\u3164\u3164", "x", "n/a", "N.A.", "TODO",
     "todo: ask counsel", "TBC", "TBD - 2026", "xxx", "None", "Not applicable", "not required",
-    "(placeholder)",
+    "(placeholder)", "TODO add the notice", "[TBC]", "fixme", "tba.", "na",
 ]
 
 
@@ -109,7 +109,7 @@ def test_no_notice_needed_is_an_explicit_named_decision() -> None:
     assert "contradict" in both
 
 
-@pytest.mark.parametrize("decision", [*NOTHING_SAID, "not needed", "yes", "7"])
+@pytest.mark.parametrize("decision", [*NOTHING_SAID, "not needed", "yes", "7", "TODO 12"])
 def test_a_decision_without_an_id_is_refused(decision) -> None:
     record = synthetic_record(attribution="", notice_not_required=decision)
     assert record.is_activatable() is False
@@ -122,6 +122,8 @@ def test_the_placeholder_rule_refuses_no_plausible_notice_or_decision_id() -> No
     for notice in (
         "\u00a9 Examplia", "ABC", "Data: Examplia 2026", "None of this text may be changed.",
         "Licence pending renewal, Examplia Ltd", "\u51fa\u5178\uff1a\u4f8b\u65b0\u805e",
+        "Todo el contenido, CC BY 4.0", "Todo o conte\u00fado deste site", "TBC News, CC BY 4.0",
+        "\u00a9 AP", "\u00a9 \u65b0\u534e", "Xxxample Press",
     ):
         assert synthetic_record(attribution=notice).is_activatable(), notice
     for decision in ("DEC-0001", "D-9", "#1234", "P6-D03", "LEGAL-12: no notice required"):
@@ -520,14 +522,18 @@ def test_an_analysis_of_simulated_text_names_no_source(world):
     assert intel["intelligence"]["source"] is None
 
 
-def test_neither_panel_nor_export_reads_another_tenants_signal(world):
+@pytest.mark.parametrize("of", ["another organization", "another workspace"])
+def test_neither_panel_nor_export_reads_another_tenants_signal(world, of):
     """The register is global, the signal that names the source is not: a record pointing at
-    another tenant's signal (which nothing should write) yields no source."""
+    another tenant's signal (which nothing should write) yields no source. The panel is the
+    workspace's, the export the organization's."""
     w = world
     with w.factory() as s:
-        org = Organization(name="Other", slug="other-notice")
-        s.add(org)
-        s.flush()
+        org = s.get(Organization, s.get(Workspace, w.ws).organization_id)
+        if of == "another organization":
+            org = Organization(name="Other", slug="other-notice")
+            s.add(org)
+            s.flush()
         other = Workspace(organization_id=org.id, name="Other", slug="other-notice")
         s.add(other)
         s.flush()
@@ -556,4 +562,4 @@ def test_neither_panel_nor_export_reads_another_tenants_signal(world):
         r for r in _rows(w, "signal_intelligence_records")
         if r["normalized_signal_id"] == foreign_id
     ]
-    assert row["source"] is None
+    assert (row["source"] is None) is (of == "another organization")

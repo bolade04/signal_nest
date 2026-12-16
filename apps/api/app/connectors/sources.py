@@ -41,32 +41,42 @@ def _is_ip_literal(host: str) -> bool:
 
 #: Invisible characters Unicode nevertheless counts as letters (the Hangul fillers).
 _FILLERS = re.compile("[\u115f\u1160\u3164\uffa0]")
-#: First words that mark a text as still to be written, and whole texts that state nothing.
-_TO_DO = frozenset({"todo", "tbc", "tbd", "tba", "fixme", "xxx"})
+#: Words that mark a text as still to be written.
+_TO_DO = ("todo", "tbc", "tbd", "tba", "fixme", "xxx")
+#: How a note to oneself starts: such a word alone or before punctuation ("TBC", "todo: ask"), or
+#: in capitals before a word that is not ("TODO add the notice"). "Todo el contenido ..." (all
+#: the content) and "TBC News" are not notes.
+_NOTE = re.compile(
+    rf"[\W_]*(?:(?i:{'|'.join(_TO_DO)})\s*(?:$|[^\w\s])|(?:{'|'.join(_TO_DO).upper()})\s+[a-z])"
+)
+#: Whole texts that state nothing.
 _NON_ANSWERS = frozenset(
-    {"none", "null", "nil", "unknown", "pending", "placeholder", "notapplicable", "notrequired"}
+    {
+        "na", "none", "null", "nil", "unknown", "pending", "placeholder", "notapplicable",
+        "notrequired",
+    }
 )
 
 
 def _words(value: str | None) -> list[str]:
     """``value``'s words in lower case: letters and digits only, a placeholder giving none."""
-    words = re.findall(r"[^\W_]+", _FILLERS.sub("", value or "").casefold())
-    if not words or words[0] in _TO_DO or "".join(words) in _NON_ANSWERS:
-        return []
-    return words
+    text = _FILLERS.sub("", value or "")
+    words = re.findall(r"[^\W_]+", text.casefold())
+    return [] if _NOTE.match(text) or "".join(words) in _NON_ANSWERS else words
 
 
 def _is_notice(value: str | None) -> bool:
-    """Whether ``value`` could be a notice at all: three letters or digits ("n/a" has two) and
-    no placeholder. It catches slips; it never judges whether the wording is the right one."""
-    return len("".join(_words(value))) >= 3
+    """Whether ``value`` could be a notice at all: two letters or digits ("\u00a9 AP") and no
+    placeholder. It catches slips; it never judges whether the wording is the right one."""
+    return len("".join(_words(value))) >= 2
 
 
 def _is_decision_id(value: str | None) -> bool:
     """Whether ``value`` could name a decision: decision and ticket ids ("DEC-0001", "D-9",
     "#1234") carry a number, which "n/a", "none" or "not needed" do not."""
-    text = "".join(_words(value))
-    return len(text) >= 2 and any(ch.isdecimal() for ch in text)
+    words = _words(value)
+    text = "".join(words)
+    return len(text) >= 2 and words[0] not in _TO_DO and any(ch.isdecimal() for ch in text)
 
 
 #: Said of a licence link (:func:`~app.connectors.content.is_public_https_link`).
