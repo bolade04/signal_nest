@@ -22,13 +22,17 @@ WHAT ``verify`` REFUSES. The reference is one full ``--collect-only`` made by th
 itself. Refused: a missing, extra or repeated shard; a record of another commit or run, or of
 another split; a pytest exit status other than 0; a shard that collected a different suite; a shard
 that ran a test assigned elsewhere; a test that ran twice, not at all, or did not finish; zero
-tests; and any outcome other than passed, except exactly what ``shard-expected-outcomes.json``
-names. That file holds what a single run reports (first read from the serial CI run 49580198158): a
-test that starts or stops being skipped fails here until the file says so.
+tests; a file that skips itself as a whole, so that its tests are never collected; and any outcome
+other than passed, except exactly what ``shard-expected-outcomes.json`` names. That file holds what
+a single run reports (first read from the serial CI run 49580198158): a test that starts or stops
+being skipped fails here until the file says so.
 
 WHAT IT CANNOT SHOW. Tests of different shards share no process, SQLite file or PostgreSQL service.
 A test whose result depends on what another file's tests did before it can change when the split
-does, and one that is broken only by such a neighbour can stay hidden.
+does, and one that is broken only by such a neighbour can stay hidden. Tests that pytest's own
+configuration leaves out of every collection (``collect_ignore``, ``addopts``) are not in the
+reference either. After "Re-run failed jobs" the records can come from different attempts of the
+same run and commit; ``verify`` prints each one's attempt.
 """
 
 from __future__ import annotations
@@ -136,6 +140,8 @@ def _malformed(record) -> str | None:
         return "no pytest exit status"
     if record.get("collect_errors") != 0:
         return f"{record.get('collect_errors')!r} collection errors"
+    if record.get("collect_skips") != []:
+        return f"files skipped as a whole: {record.get('collect_skips')!r}"
     ids, runs = record.get("collected"), record.get("runs")
     if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
         return "no list of collected node ids"
@@ -236,15 +242,18 @@ def _results_command(args) -> int:
 
 
 def _verify_command(args) -> int:
+    records = read_records(args.records)
     problems, totals = verify(
         load_json(args.reference),
-        read_records(args.records),
+        records,
         args.shards,
         load_durations(args.durations),
         load_expected(args.expected),
     )
     counts = ", ".join(f"{n} {outcome}" for outcome, n in sorted(totals.items())) or "none"
     print(f"{args.shards} shards together ran {sum(totals.values())} tests: {counts}")
+    attempts = [(r.get("shard"), r.get("run_attempt")) for r in records if isinstance(r, dict)]
+    print("run attempts: " + (", ".join(f"shard {k}: {a}" for k, a in attempts) or "none"))
     return _report(problems, "the shards ran exactly the collected suite, each test once")
 
 

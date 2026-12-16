@@ -6,12 +6,12 @@ name: CI
 # No Docker, PostgreSQL, Redis or paid API keys are required.
 #
 # Triggers (milestone-based post-merge CI, docs/operations/milestone-ci-policy.md). Pull requests to main run these
-# six jobs, unchanged, as the six required contexts. A push to main does NOT run this workflow: it runs the Main
-# short check (.github/workflows/main-push.yml) on the merge commit. At a completed milestone,
+# jobs: six carry the six required contexts, and Backend quality vouches for the two backend helper jobs. A push to
+# main does NOT run this workflow: it runs the Main short check (.github/workflows/main-push.yml) on the merge commit. At a completed milestone,
 # .github/workflows/milestone-validation.yml binds the milestone to its exact final main commit and then CALLS this
 # workflow (workflow_call), so these same jobs run there as "Milestone full suite / <job>". No step or job here is
 # conditioned on the event (tests/test_ci_milestone_policy.py), so the called suite runs everything a push run ran.
-# A manual dispatch of this file runs the six on the chosen ref and is never milestone evidence.
+# A manual dispatch of this file runs the same jobs on the chosen ref and is never milestone evidence.
 
 on:
   pull_request:
@@ -808,6 +808,13 @@ jobs:
           bash scripts/demo-setup.sh 2>&1 | tee ci-logs/backend-demo-setup.log
           bash scripts/run-tests-api.sh -p tools.shard_plugin --shard "${SHARD}/4" --shard-record "../../ci-logs/shard-record-${SHARD}.json" --cov=app --cov-branch --cov-report= 2>&1 | tee ci-logs/backend-pytest.log
 
+      - name: This shard's API venv is still read-only, after the tests that used it
+        # Measured here, where the tests ran: a gate in backend-quality can only look at that job's own copy.
+        if: always()
+        run: |
+          writable="$(find apps/api/.venv ! -type l -perm /222 -print -quit)"
+          test -z "$writable" || { echo "::error::writable after the tests: $writable"; exit 1; }
+
       - name: Inventory this shard's API venv as installed, after the tests
         if: always()
         # backend-quality gates this inventory against the scan backend-checks made of the same locked installation.
@@ -828,7 +835,7 @@ jobs:
     needs: [backend-checks, backend-tests]
     # always(): GitHub reports a SKIPPED required check as a success, and without this line a failed or cancelled
     # shard would skip this job. It runs whatever happened, and its first own step fails unless every needed job's
-    # result is exactly `success`; nothing after that step runs in a failed or cancelled run.
+    # result is exactly `success`; after that only the two always() uploads at the end run in a failed or cancelled run.
     if: always()
     steps:
       - name: Check out repository
@@ -883,6 +890,8 @@ jobs:
       # The API venvs of the four shards and of this job are installed from the same hash locks as the one
       # backend-checks scanned. Each one's own inventory goes through the same gate, against that scan: a package
       # missing from the scan or outside the locks fails here, as backend-checks' final inventory does there.
+      # --env-root, and so --require-read-only and the vendored list, read THIS job's copy; that a shard's own
+      # environment stayed read-only is checked in the shard.
       - name: Inventory this job's API venv as installed
         run: apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json
 

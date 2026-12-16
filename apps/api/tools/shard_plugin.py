@@ -35,9 +35,12 @@ class ShardRecorder:
         self.runs: list[list[str]] = []
         self.seconds: Counter = Counter()
         self.collect_errors = 0
+        self.collect_skips: list[str] = []
 
     def pytest_collectreport(self, report):
         self.collect_errors += bool(report.failed)
+        if report.skipped:  # a module-level skip: its tests never become items, in any process
+            self.collect_skips.append(report.nodeid)
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
@@ -54,7 +57,8 @@ class ShardRecorder:
         if report.when == "setup":
             self.runs.append([report.nodeid, "unfinished"])
         outcome = outcome_of(report)
-        if outcome and self.runs[-1][1] != "failed":
+        # "passed" replaces nothing but "unfinished": a skipped or xfailed subtest stays visible
+        if outcome == "failed" or (outcome and self.runs[-1][1] in ("unfinished", "passed")):
             self.runs[-1][1] = outcome
         self.seconds[file_of(report.nodeid)] += report.duration
 
@@ -67,8 +71,10 @@ class ShardRecorder:
             "shards": shards,
             "commit": os.environ.get("GITHUB_SHA"),
             "run_id": os.environ.get("GITHUB_RUN_ID"),
+            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
             "exit_status": int(session.exitstatus),
             "collect_errors": self.collect_errors,
+            "collect_skips": self.collect_skips,
             "collected": self.collected,
             "runs": self.runs,
             "seconds": {f: round(s, 3) for f, s in sorted(self.seconds.items())},

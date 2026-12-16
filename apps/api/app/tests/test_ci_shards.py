@@ -109,6 +109,44 @@ def test_a_file_that_cannot_be_imported_fails_every_shard(world: World) -> None:
     assert code == 1 and "malformed: 1 collection errors" in out, out
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import pytest\n\npytest.importorskip('nothing_here')\n\n\n"
+        "def test_c():\n    assert False\n",
+        "import pytest\n\npytest.skip('all', allow_module_level=True)\n",
+    ],
+)
+def test_a_file_that_skips_itself_as_a_whole_is_refused(world: World, text: str) -> None:
+    # Every process skips it alike, so only the skip itself shows that its tests are gone.
+    (world.suite / "test_three.py").write_text(text, encoding="utf-8")
+    world.collect()
+    assert {world.shard(k).returncode for k in range(1, SHARDS + 1)} == {0}
+    code, out = world.verify()
+    assert code == 1 and "files skipped as a whole: ['test_three.py']" in out, out
+
+
+def test_a_skipped_subtest_is_not_reported_as_passed(world: World) -> None:
+    text = (
+        "import pytest\n\n\ndef test_c(subtests):\n"
+        "    with subtests.test(n=1):\n        pytest.skip('hidden')\n"
+    )
+    (world.suite / "test_three.py").write_text(text, encoding="utf-8")
+    world.collect()
+    assert {world.shard(k).returncode for k in range(1, SHARDS + 1)} == {0}
+    code, out = world.verify()
+    assert code == 1 and "test_three.py::test_c: skipped" in out, out
+
+
+def test_a_shard_whose_process_ends_early_with_status_zero_is_missed(world: World) -> None:
+    text = "import os\n\n\ndef test_c():\n    os._exit(0)\n"
+    (world.suite / "test_three.py").write_text(text, encoding="utf-8")
+    world.collect()
+    assert {world.shard(k).returncode for k in range(1, SHARDS + 1)} == {0}
+    code, out = world.verify()
+    assert code == 1 and "no record from shard(s)" in out, out
+
+
 def test_the_plugin_refuses_to_run_without_a_shard_or_a_record(world: World) -> None:
     usage_error = 4
     assert world.pytest("--shard", "1/3").returncode == usage_error

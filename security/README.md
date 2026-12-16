@@ -14,7 +14,9 @@ context analyses the Trivy binary on its PATH; their other installs (`node_modul
 browser) are not scanned as installed. See "Coverage-gap tranche".)* *(2026-12-15, parallel API tests: for
 Backend quality those scans and gates run in its helper job `Backend checks`. The API virtualenvs of the four test
 shards and of the joining job come from the same hash locks and are not scanned again; each one's own `pip inspect`
-inventory, taken after its tests, goes through the same gate against that scan.)* The six required context names and the
+inventory, taken after its tests, goes through the same gate against that scan. That a shard's virtualenv is still
+read-only after its tests is checked in the shard itself; the gate's own read-only and vendored-package lines describe
+the joining job's copy.)* The six required context names and the
 repository ruleset are unchanged. No optional job, no manual workflow and no external
 analysis service is involved; the publish workflows (`staging-publish.yml`,
 `reader-publish.yml`) and their Trivy steps are untouched.

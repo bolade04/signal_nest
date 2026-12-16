@@ -324,12 +324,80 @@ VERIFY_COMMAND = re.compile(r"^python3 apps/api/tools/shard_tests\.py verify --r
                             r"--records ci-logs/shards --shards (\d+) 2>&1 \| tee ci-logs/backend-shards\.log$", re.M)
 
 
+STRICT_SHELL = "bash --noprofile --norc -euo pipefail {0}"
+SHARD_ENVIRONMENT = {"TEST_POSTGRES_URL": "postgresql+psycopg://signalnest:signalnest@localhost:5432/signalnest_test"}
+# The steps of the two jobs the proof consists of that may run after a failure. Every other step there is unconditional.
+ALWAYS_STEPS = {
+    "backend-tests": ("This shard's API venv is still read-only, after the tests that used it",
+                      "Inventory this shard's API venv as installed, after the tests",
+                      "Upload this shard's record, coverage data, inventory and logs"),
+    "backend-quality": ("Upload API coverage report (P6-CI-8, report only)",
+                        "Upload the proof that the shards ran the whole suite, and the venv gate summaries"),
+}
+
+
+def _venv_gate(name: str, inventory: str) -> str:
+    return (f"python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name {name} --kind tooling "
+            "--artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52 "
+            "--locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt "
+            "--locked-extra signalnest-api --vendored-report security-reports/trivy-vendored-pins-vuln.json "
+            "--vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt "
+            f"--require-read-only --installed-inventory {inventory}")
+
+
+def proof_commands(count: int) -> dict[str, list[tuple[dict, str]]]:
+    """job -> (environment, command, whitespace folded) of each step that runs or proves the suite, in order."""
+    gates = [({}, _venv_gate(f"api-venv-shard-{k}", f"ci-logs/shards/backend-test-shard-{k}/api-venv-installed.json"))
+             for k in range(1, count + 1)]
+    return {
+        "backend-tests": [
+            ({**SHARD_ENVIRONMENT, "SHARD": "${{ matrix.shard }}", "COVERAGE_FILE": "../../ci-logs/coverage.data"},
+             "bash scripts/demo-setup.sh 2>&1 | tee ci-logs/backend-demo-setup.log "
+             f'bash scripts/run-tests-api.sh -p tools.shard_plugin --shard "${{SHARD}}/{count}" '
+             '--shard-record "../../ci-logs/shard-record-${SHARD}.json" --cov=app --cov-branch --cov-report= '
+             "2>&1 | tee ci-logs/backend-pytest.log"),
+            ({}, 'writable="$(find apps/api/.venv ! -type l -perm /222 -print -quit)" '
+                 'test -z "$writable" || { echo "::error::writable after the tests: $writable"; exit 1; }'),
+            ({}, "apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json"),
+        ],
+        "backend-quality": [
+            (SHARD_ENVIRONMENT, "bash scripts/run-tests-api.sh -p tools.shard_plugin --collect-only -qq "
+                                "--shard-record ../../ci-logs/backend-collection.json 2>&1 | tee ci-logs/backend-collect.log"),
+            ({}, "python3 apps/api/tools/shard_tests.py verify --reference ci-logs/backend-collection.json "
+                 f"--records ci-logs/shards --shards {count} 2>&1 | tee ci-logs/backend-shards.log "
+                 "{ echo '### API tests, all shards'; cat ci-logs/backend-shards.log; } >> \"$GITHUB_STEP_SUMMARY\""),
+            ({}, "apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json"),
+            *gates,
+            ({}, _venv_gate("api-venv-aggregate", "ci-logs/api-venv-installed.json")),
+        ],
+    }
+
+
+def proof_problems(doc: dict, count: int) -> list[str]:
+    """Every edit that would leave a step of the proof in the file and take its effect away."""
+    problems, jobs = [], doc["jobs"]
+    if doc.get("defaults") != {"run": {"shell": STRICT_SHELL}} or any("defaults" in job for job in jobs.values()):
+        problems.append("a shell other than the strict one: a failure before a pipe could pass")
+    for job_id, commands in proof_commands(count).items():
+        steps = jobs[job_id]["steps"]
+        for step in steps:
+            if step.get("if") != ("always()" if step["name"] in ALWAYS_STEPS[job_id] else None) or "shell" in step \
+                    or "working-directory" in step and step["name"] != "API coverage of all shards together (P6-CI-8, report only)":
+                problems.append(f"{job_id}: the step {step['name']!r} has a condition, shell or directory of its own")
+        found = [(step.get("env") or {}, " ".join(str(step.get("run", "")).split())) for step in steps]
+        at = [found.index(c) if c in found else -1 for c in commands]
+        if -1 in at or at != list(range(at[0], at[0] + len(at))):
+            problems.append(f"{job_id}: the steps that run and prove the suite are not the reviewed ones, in order")
+    return problems
+
+
 def fan_in_problems(ci_text: str) -> list[str]:
-    """Every way a job without a required name could fail, or not run, and leave the required checks green.
+    """The ways reviewed so far for a job without a required name to fail, or not run, and leave the required checks green.
 
     GitHub reports a skipped required check as a success, and skips a job when a job it needs did not succeed. So a
     required job that needs a helper must run `always()` and refuse every result but `success` before anything else."""
-    jobs, problems = yaml.safe_load(ci_text)["jobs"], []
+    doc = yaml.safe_load(ci_text)
+    jobs, problems = doc["jobs"], []
     required = {i: j for i, j in jobs.items() if j["name"] in SIX}
     if [j["name"] for j in required.values()] != list(SIX):
         problems.append("the six required names are not each carried by one job")
@@ -361,7 +429,11 @@ def fan_in_problems(ci_text: str) -> list[str]:
     joined = VERIFY_COMMAND.findall("\n".join(str(s.get("run", "")) for s in jobs["backend-quality"]["steps"]))
     if shards != list(range(1, count + 1)) or f'--shard "${{SHARD}}/{count}"' not in run or joined != [str(count)]:
         problems.append(f"the matrix {shards}, the shards' K/N and the proof's --shards {joined} disagree")
-    return problems
+    return problems + proof_problems(doc, count)
+
+
+PROOF_STEP = "      - name: Backend tests (the shards ran exactly the collected suite, each test once)\n"
+PROOF_RUN = "          python3 apps/api/tools/shard_tests.py verify "
 
 
 def test_no_helper_job_can_fail_or_be_skipped_under_a_green_required_check():
@@ -391,6 +463,21 @@ def test_no_helper_job_can_fail_or_be_skipped_under_a_green_required_check():
     ("the proof expects fewer shards", "--records ci-logs/shards --shards 4", "--records ci-logs/shards --shards 3"),
     ("the proof is gone", "shard_tests.py verify", "shard_tests.py plan"),
     ("the proof cannot fail", "| tee ci-logs/backend-shards.log", "| tee ci-logs/backend-shards.log || true"),
+    *[(f"the proof step is switched off: {what}", PROOF_STEP, PROOF_STEP + line) for what, line in (
+        ("if: false", "        if: false\n"), ("if: failure()", "        if: failure()\n"),
+        ("if: cancelled()", "        if: cancelled()\n"), ("a weaker shell", "        shell: bash -e {0}\n"),
+        ("sh", "        shell: sh\n"))],
+    *[(f"the proof command cannot fail: {line.strip()}", PROOF_RUN, line + PROOF_RUN) for line in (
+        "          exit 0\n", "          set +e\n", "          set +o pipefail\n")],
+    ("a job-level shell", "    if: always()\n    steps:\n",
+     "    if: always()\n    defaults:\n      run:\n        shell: bash -e {0}\n    steps:\n"),
+    ("a weaker workflow shell", "    shell: bash --noprofile --norc -euo pipefail {0}", "    shell: bash -e {0}"),
+    ("a shard gate switched off", "      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks\n",
+     "      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks\n        if: false\n"),
+    ("a shard gate that reads another shard", "backend-test-shard-2/api-venv-installed.json", "backend-test-shard-1/api-venv-installed.json"),
+    ("the read-only check gone from the shards", "! -type l -perm /222 -print -quit", "! -type l -perm /222 -false"),
+    ("the reference collects less", "--collect-only -qq", "--collect-only -qq -k scoring"),
+    ("the shards run less", "--cov=app --cov-branch --cov-report=", "-k scoring --cov=app --cov-branch --cov-report="),
     ("a new job nothing waits for", "\n  backend-tests:\n",
      "\n  backend-extra:\n    name: Extra\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n  backend-tests:\n"),
     ("the required name moves to a helper", "    name: Backend checks (locks, scans, lint, PostgreSQL proofs)\n",

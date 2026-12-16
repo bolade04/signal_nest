@@ -39,6 +39,7 @@ def record(shard: int | None, runs: list, shards: int | None = N) -> dict:
         "run_id": "7",
         "exit_status": 0,
         "collect_errors": 0,
+        "collect_skips": [],
         "collected": list(SUITE),
         "runs": runs,
         "seconds": {},
@@ -154,6 +155,14 @@ class Proof(unittest.TestCase):
             "a reference with a collection error": (
                 lambda ref, s: ref.update(collect_errors=1),
                 "unusable: 1 collection errors",
+            ),
+            "a file the reference skipped as a whole": (
+                lambda ref, s: ref.update(collect_skips=["test_gone.py"]),
+                "unusable: files skipped as a whole: ['test_gone.py']",
+            ),
+            "a file a shard skipped as a whole": (
+                lambda ref, s: s[0].update(collect_skips=["test_gone.py"]),
+                "malformed: files skipped as a whole",
             ),
             "a failed reference": (lambda ref, s: ref.update(exit_status=2), "unusable"),
             "a shard passed off as the reference": (
