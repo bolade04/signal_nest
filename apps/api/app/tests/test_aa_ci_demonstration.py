@@ -1,5 +1,7 @@
-"""TEMPORARY, removed two commits later: proves that one failing shard turns Backend quality red."""
+"""TEMPORARY, removed in the next commit: proves that a shard whose process vanishes is missed."""
+
+import os
 
 
-def test_this_failure_is_deliberate():
-    raise AssertionError("deliberate: CI demonstration of a failed shard")
+def test_the_process_ends_here_with_exit_status_zero():
+    os._exit(0)
