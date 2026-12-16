@@ -66,6 +66,38 @@ RUN apt-get update \
     && test "$(dpkg-query -W -f='${Version}' libzstd1)" = "1.5.7+dfsg-1+deb13u1" \
     && rm -rf /var/lib/apt/lists/*
 
+# OpenSSL security repair (Debian DSA-6682-1, which includes CVE-2026-107494 and CVE-2026-124709). The pinned
+# base predates the advisory and ships the openssl source package at 3.5.7-1~deb13u3; no python:3.12-slim
+# carrying the fix had been published on 2026-12-15, when this step was written. This upgrades the three
+# installed binary packages of that ONE source package (the library, the command and the legacy provider, which
+# must stay at one version) to exactly the version the advisory names, from the base's own trixie-security
+# source: apt verifies the archive's signed InRelease against the image's debian-archive-keyring (nothing here
+# relaxes that), and the build fails unless all three installed versions are exactly the fixed one. Nothing
+# else is installed or upgraded.
+# Remove this step when the digest above moves to a python:3.12-slim that already carries the fix.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y --only-upgrade \
+        libssl3t64=3.5.10-1~deb13u1 \
+        openssl=3.5.10-1~deb13u1 \
+        openssl-provider-legacy=3.5.10-1~deb13u1 \
+    && test "$(dpkg-query -W -f='${Version} ' libssl3t64 openssl openssl-provider-legacy)" = "3.5.10-1~deb13u1 3.5.10-1~deb13u1 3.5.10-1~deb13u1 " \
+    && rm -rf /var/lib/apt/lists/*
+
+# glibc security repair (Debian DSA-6693-1: CVE-2026-136270). The pinned base predates the advisory and ships the
+# glibc source package at 2.41-12+deb13u4; no python:3.12-slim carrying the fix had been published on 2026-12-15,
+# when this step was written. This upgrades the two installed binary packages of that ONE source package (the
+# library and its tools, which must stay at one version) to exactly the version the advisory names, from the
+# base's own trixie-security source: apt verifies the archive's signed InRelease against the image's
+# debian-archive-keyring (nothing here relaxes that), and the build fails unless both installed versions are
+# exactly the fixed one. Nothing else is installed or upgraded.
+# Remove this step when the digest above moves to a python:3.12-slim that already carries the fix.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y --only-upgrade \
+        libc6=2.41-12+deb13u6 \
+        libc-bin=2.41-12+deb13u6 \
+    && test "$(dpkg-query -W -f='${Version} ' libc6 libc-bin)" = "2.41-12+deb13u6 2.41-12+deb13u6 " \
+    && rm -rf /var/lib/apt/lists/*
+
 # ---------------------------------------------------------------------------
 # builder — install locked dependencies into an isolated virtualenv.
 # ---------------------------------------------------------------------------
