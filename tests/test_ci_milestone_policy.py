@@ -374,10 +374,12 @@ def proof_commands(count: int) -> dict[str, list[tuple[dict, str]]]:
 
 
 def proof_problems(doc: dict, count: int) -> list[str]:
-    """Every edit that would leave a step of the proof in the file and take its effect away."""
+    """The edits reviewed so far that would leave a step of the proof in the file and take its effect away."""
     problems, jobs = [], doc["jobs"]
     if doc.get("defaults") != {"run": {"shell": STRICT_SHELL}} or any("defaults" in job for job in jobs.values()):
         problems.append("a shell other than the strict one: a failure before a pipe could pass")
+    if "PYTEST_ADDOPTS" in str(doc):
+        problems.append("PYTEST_ADDOPTS can leave tests out of the reference and of every shard alike")
     for job_id, commands in proof_commands(count).items():
         steps = jobs[job_id]["steps"]
         for step in steps:
@@ -472,6 +474,8 @@ def test_no_helper_job_can_fail_or_be_skipped_under_a_green_required_check():
     ("a job-level shell", "    if: always()\n    steps:\n",
      "    if: always()\n    defaults:\n      run:\n        shell: bash -e {0}\n    steps:\n"),
     ("a weaker workflow shell", "    shell: bash --noprofile --norc -euo pipefail {0}", "    shell: bash -e {0}"),
+    ("options that every process obeys", "  LLM_MOCK_SEED: signalnest-ci\n",
+     "  LLM_MOCK_SEED: signalnest-ci\n  PYTEST_ADDOPTS: -k scoring\n"),
     ("a shard gate switched off", "      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks\n",
      "      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks\n        if: false\n"),
     ("a shard gate that reads another shard", "backend-test-shard-2/api-venv-installed.json", "backend-test-shard-1/api-venv-installed.json"),

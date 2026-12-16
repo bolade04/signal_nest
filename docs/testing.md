@@ -242,8 +242,8 @@ Workflow permissions are `contents: read`.
 (`shell: bash --noprofile --norc -euo pipefail {0}`) so a failing command in a
 `cmd | tee log` pipeline is no longer masked by `tee`'s success. `npm run test:ci-pipefail`
 is a maintained regression guard for this behavior; diagnostic log uploads remain
-conditional on failure only *(2026-12-16: except in the backend test shards, whose records and logs are always
-uploaded, because `Backend quality` reads them)*.
+conditional on failure only *(2026-12-16: except in the backend test shards, which always upload theirs together
+with the records, coverage data and inventories that `Backend quality` reads)*.
 
 **Jobs** (each name is stable and suitable as a required status check):
 
