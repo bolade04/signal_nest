@@ -39,6 +39,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 import urllib.parse
 
 from revision_reader import _pinned
@@ -48,9 +49,11 @@ _REVISION_RE = re.compile(r"[0-9a-f]{12}")
 
 # Bounded, so a wedged network fails the task instead of hanging it.
 _CONNECT_TIMEOUT_SECONDS = 10
-# Overall watchdog: bounds a hang without needing ecs:StopTask (which could only be
-# cluster-scoped and would therefore also permit stopping API/worker service tasks).
+# Enforced by the SERVER, so it bounds a slow query and not a server that has gone silent.
 _STATEMENT_TIMEOUT_MS = 10_000
+# Overall watchdog, enforced here: bounds a hang without needing ecs:StopTask (which could only
+# be cluster-scoped and would therefore also permit stopping API/worker service tasks).
+_DEADLINE_SECONDS = 45
 
 EXIT_OK = 0
 EXIT_ARGV_REJECTED = 50
@@ -102,18 +105,33 @@ _HOST_RE = re.compile(
 
 #: libpq reads PG* environment variables (PGSSLMODE, PGSSLROOTCERT, PGHOST, PGSERVICE,
 #: PGSERVICEFILE, PGPASSFILE, PGHOSTADDR, …) and HOME (its default ``sslrootcert`` is
-#: ``~/.postgresql/root.crt`` and default passfile ``~/.pgpass``). ECS ``containerOverrides``
+#: ``~/.postgresql/root.crt`` and default passfile ``~/.pgpass``). The OpenSSL and Kerberos
+#: libraries the driver bundles read their own: OPENSSL_CONF can lower the TLS version (and needs
+#: no writable path, /proc/self/environ will do), SSL_CERT_FILE and SSL_CERT_DIR name a CA,
+#: SSLKEYLOGFILE would make a build that supports it write session keys, KRB5* configures GSSAPI.
+#: PSYCOPG_* changes how the driver itself loads, waits and warns. ECS ``containerOverrides``
 #: can set environment, so all of these are attacker-influencable at RunTask time. They are
-#: scrubbed as the reader's FIRST action, before the DSN is even read, so nothing
-#: environmental can weaken TLS, redirect the host, or clear the read-only setting.
-_SCRUBBED_ENV_PREFIXES = ("PG",)
-_SCRUBBED_ENV_EXACT = ("HOME",)
+#: scrubbed as the reader's FIRST action, before the DSN is even read and before the driver and
+#: its libraries are loaded.
+_SCRUBBED_ENV_PREFIXES = ("PG", "OPENSSL_", "SSL_CERT_", "KRB5", "PSYCOPG_")
+_SCRUBBED_ENV_EXACT = ("HOME", "SSLKEYLOGFILE")
 
 
 def _fail(code: int) -> int:
     """Emit one fixed classification token to stderr. Never an exception or traceback."""
     print(f"revision-reader: {_TOKENS[code]}", file=sys.stderr)
     return code
+
+
+def _deadline_exceeded() -> None:
+    """End the process from the watchdog thread: the main thread may be blocked in the driver.
+
+    It ends even when the token cannot be printed (PYTHONIOENCODING is the caller's to set)."""
+    try:
+        _fail(EXIT_CONNECT_FAILED)
+        sys.stderr.flush()
+    finally:
+        os._exit(EXIT_CONNECT_FAILED)
 
 
 def _scrub_connection_environment() -> None:
@@ -183,8 +201,8 @@ def _dsn_host_or_none(dsn: str) -> str | None:
 
 
 def _run(argv: list[str]) -> int:
-    # FIRST action: scrub connection-influencing environment (PG* and HOME) before the DSN is
-    # read, so a RunTask environment override cannot weaken TLS or redirect the connection.
+    # FIRST action: scrub connection-influencing environment before the DSN is read, so a
+    # RunTask environment override cannot weaken TLS or redirect the connection.
     _scrub_connection_environment()
 
     # Under the fixed ENTRYPOINT an override `command` arrives here as argv; reject all of it
@@ -238,6 +256,9 @@ def _run(argv: list[str]) -> int:
                 # already gated to printable ASCII, so no value can truncate the conninfo.
                 sslmode="verify-full",
                 sslrootcert=ca_path,
+                # Never negotiate Kerberos encryption: it would replace TLS, and with it the
+                # certificate check. Stated here because the default is the driver build's.
+                gssencmode="disable",
                 host=host,
                 port=_ALLOWED_PORT,
                 dbname=dbname,
@@ -296,7 +317,10 @@ def _run(argv: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point. Never lets any exception reach the default excepthook."""
+    watchdog = threading.Timer(_DEADLINE_SECONDS, _deadline_exceeded)
+    watchdog.daemon = True
     try:
+        watchdog.start()
         return _run(sys.argv[1:] if argv is None else argv)
     except BaseException:  # noqa: BLE001 — fixed classification, never a traceback
         try:
@@ -304,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
         except BaseException:  # pragma: no cover — stderr itself unusable
             pass
         return EXIT_UNEXPECTED
+    finally:
+        watchdog.cancel()
 
 
 def _console_main() -> None:  # pragma: no cover - console-script shim
