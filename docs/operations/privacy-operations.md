@@ -286,8 +286,9 @@ python -m app.privacy.cli sweep [--class <class> ...] [--dry-run]
 ```
 
 - A class with no configured duration is **refused** (`policy_unset`, nothing deleted) and the
-  command exits `2`. `environment=production` does not start until all eight durations are set
-  (`notifications` joined the seven in Project Phase 5E, D-N4 item 30).
+  command exits `2`. `environment=production` does not start until all ten durations are set
+  (`notifications` joined the seven in Project Phase 5E, D-N4 item 30; `media_uploads` and
+  `media_records` joined in Phase 7A, CF-7A-0).
 - A sweep that kept roots whose stored objects could not all be erased (`complete: false`,
   `kept`) exits `5`; `2` takes precedence. A scheduler must treat `5` as a failed run.
   Exit `0` does not cover the workspace classes: the sweep only enqueues their `retention.purge`

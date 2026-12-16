@@ -877,7 +877,7 @@ integration cycle that merges the page directory, never at the freeze.** This is
 correction, and the reason is mechanical rather than stylistic.
 `apps/web/src/App.tsx` imports every routed page as a **hard module import**
 (`import { OverviewPage } from '@/pages/Overview';`), and **`Frontend quality` is one
-of the four required status checks**, running `tsc -b --noEmit` and `tsc -b &&
+of the four required status checks** (six since 2026-09-20, ruleset `18820692`), running `tsc -b --noEmit` and `tsc -b &&
 vite build`. A route entry authored at a CF slot therefore imports a module that its
 owning builder lane does not create for another **1–6 working days**, so the freeze's
 own merge would fail a required check — `plan` states elsewhere that *"every CF is a

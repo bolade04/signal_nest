@@ -17,6 +17,9 @@ re-read against its merged code before this draft is relied on.
 
 ## 1. What SignalNest sends to the provider (from the code)
 
+**Two more call sites exist since this section was re-read** (both off by default): see "Added
+2026-12-15" at the end of this section. The paragraph below covers the scouting pipeline only.
+
 There are **two call sites** that send tenant or collected data, both in the scouting
 pipeline (`apps/api/app/jobs/pipeline.py`). Its production caller is the durable worker's
 `scout_request.execute` handler (`apps/api/app/jobs/handlers.py:161`, `:236`); the only other
@@ -150,6 +153,25 @@ and volume-bound conditions under "When a call is made"; #278 changed no prompt 
 - The first draft's "no real provider has been called by this repository's tests" is replaced
   by what the code enforces. Whether a test reached a provider before #265 cannot be
   established from the code.
+
+**Added 2026-12-15: briefs and creative drafts** (read at `main` `22210c93`; the rest of this
+section was not re-read). Phase 5 added two call sites. Each runs only when a person asks for it
+and its feature is on for the workspace; both features are off by default
+(`recommendation_briefs_enabled`, `creative_generation_enabled`, `config.py:540`, `:549`).
+
+| Feature | Call | Prompt | What reaches the provider |
+|---|---|---|---|
+| Recommendation brief | `apps/api/app/briefs/service.py:503` | `explain_opportunity` v1.2.0, the same prompt as above | the same four fields, read from the stored opportunity and signal: market name, audience label, pain-point label, positioning sentence (`briefs/service.py:315-328`) |
+| Creative draft | `apps/api/app/creative/service.py:805` | `generate_creative` v1.0.0 | the channel; the approved brief's summary, rationale, recommended actions and suggested angles; and **text the workspace typed in itself**: its brand voice (tone, personality, words to use and avoid), its approved claims, and its required disclaimers, including those on current offers (`creative/service.py:567-640`) |
+
+Both calls are metered, so both carry the per-workspace reference, and both prompts are assembled
+as described above: sanitised, cut to length and escaped, **with no step that removes personal
+data**.
+
+**Personal data.** Neither call sends the collected post itself. The audience label and the brief
+text can still derive from one. Approved claims and disclaimers are free text: a testimonial that
+names a customer would be sent as written. The provider terms (section 2) and
+the privacy notice (section 4) need to cover this before creative drafts are switched on.
 
 ## 2. The provider's published commercial terms (Anthropic)
 
