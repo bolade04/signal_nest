@@ -242,7 +242,8 @@ Workflow permissions are `contents: read`.
 (`shell: bash --noprofile --norc -euo pipefail {0}`) so a failing command in a
 `cmd | tee log` pipeline is no longer masked by `tee`'s success. `npm run test:ci-pipefail`
 is a maintained regression guard for this behavior; diagnostic log uploads remain
-conditional on failure only.
+conditional on failure only *(2026-12-16: except in the backend test shards, which always upload theirs together
+with the records, coverage data and inventories that `Backend quality` reads)*.
 
 **Jobs** (each name is stable and suitable as a required status check):
 
@@ -253,12 +254,30 @@ conditional on failure only.
 | **Migrations and API contract** | SQLite: empty-DB `alembic upgrade head`, `alembic check` (drift), seed, seed again (idempotency), `downgrade base`, `upgrade head`, `seed --reset`; **PostgreSQL 16** (disposable service): empty-DB `alembic upgrade head`, `alembic check`, `downgrade base` under the confirmation guard, `upgrade head`, with the revision read back after each phase (no seed — `app.db.seed` refuses PostgreSQL by design); then `npm run gen:types` + `git diff --exit-code` (contract drift) |
 | **Integration smoke** | after the three gates pass: migrate + seed, start the API, wait on `/health`, run the HTTP isolation smoke, always stop the server |
 
+**Backend quality is made of three kinds of job** *(2026-12-15)*, because the API suite took about 100 of its 109
+minutes in one process. `Backend checks` does everything in the row above except the suite. `Backend tests (shard K of
+4)` run the suite in parallel, split by test file. `Backend quality` keeps the required name, runs always, and fails
+unless every one of those jobs succeeded and `apps/api/tools/shard_tests.py verify` proves that the shards together ran
+exactly the suite that this job collects itself: each test once, and the same skipped and xfailed tests as a single
+run. None of the other names is a required check. Like any job that waits for others, `Backend quality` appears on a
+pull request only when its helper jobs have finished; until then the check is expected, not missing.
+
+- *Adding, renaming or deleting a test file* needs nothing: files are assigned when they are collected.
+- *A test that CI skips or xfails* must be listed in `apps/api/tools/shard-expected-outcomes.json`, in the same
+  change; the failing check prints each name. A skip that is not listed, or a listed one that stops, fails
+  `Backend quality`. A file that skips itself as a whole (`importorskip` at module level) always fails it: its tests
+  would vanish without a trace, so skip the tests inside the file instead.
+- *Rebalancing* is optional and never affects what runs: download the `backend-test-shard-*` artifacts of a run and
+  commit the output of `python apps/api/tools/shard_tests.py durations --records <dir>` as `shard-durations.json`.
+- *One shard locally*: `cd apps/api && .venv/bin/python -m pytest -p tools.shard_plugin --shard 2/4 --shard-record
+  /tmp/shard-record-2.json`. `npm run test:api` still runs the whole suite in one process.
+
 **Code coverage (P6-CI-8, report only).** Both test jobs measure code coverage and
 report it; neither gates on it, and no coverage threshold exists anywhere in the
 repository (`--cov-fail-under` and vitest `thresholds` are deliberately absent; adding one
 is a separate decision). **Backend quality** runs the API suite through `pytest-cov`
 (`--cov=app --cov-branch`, configured by `[tool.coverage]` in `apps/api/pyproject.toml`),
-writes the `TOTAL` line to the job step summary and uploads the Cobertura XML as the
+*(2026-12-15: in each shard; the job combines their data)*, writes the `TOTAL` line to the job step summary and uploads the Cobertura XML as the
 `coverage-api` artifact (30 days). **Frontend quality** runs `npm run test` unchanged:
 `apps/web/vite.config.ts` switches `@vitest/coverage-v8` on when `CI=true`
 (`text-summary`, `json-summary`, `lcov` into `ci-logs/coverage-web/`), the summary lines go
@@ -274,13 +293,14 @@ vector index (`VECTOR_BACKEND=bruteforce`), local-file storage
 (`STORAGE_BACKEND=local`), the fixture connectors, and the deterministic mock LLM
 (`LLM_PROVIDER=mock`, `LLM_MOCK_SEED=signalnest-ci`), with `ENVIRONMENT=test`. These
 are the actual `Settings` field names (`apps/api/app/core/config.py`). The
-application under test runs on SQLite throughout; the **Backend quality** and
-**Migrations and API contract** jobs additionally provision a **disposable PostgreSQL 16
+application under test runs on SQLite throughout; the **Backend quality** helper jobs
+(`Backend checks` and the test shards) and **Migrations and API contract** additionally provision a **disposable PostgreSQL 16
 service** (`postgres:16`, a throwaway user/password, dropped with the runner) for the
 PostgreSQL proofs described under [PostgreSQL proofs](#postgresql-proofs). **Docker,
 Redis and paid OpenAI/Anthropic API keys are not required and no secrets are used.**
 Runtimes: Node 20 (repo engines) and Python 3.12. On failure, each job uploads its
-logs (`ci-logs/`, `api-smoke.log`) as artifacts.
+logs (`ci-logs/`, `api-smoke.log`) as artifacts *(2026-12-16: `Backend quality` uploads its proof and coverage files
+instead; the test output is in the shards' artifacts)*.
 
 **Recommended required status checks for `main`:** Frontend quality, Backend quality,
 Migrations and API contract, Integration smoke.

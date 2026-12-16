@@ -104,7 +104,7 @@ isolation and geo accuracy.
   health/readiness endpoints over HTTP.
 
 **Continuous integration.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs
-six jobs — **Frontend quality**, **Backend quality**, **Migrations and API contract**,
+six required checks — **Frontend quality**, **Backend quality**, **Migrations and API contract**,
 **Integration smoke**, **Container build and security** and **Revision reader (unit, IaC
 contract, in-image)** — all six required by the `main` ruleset (observed 2026-10-03) — on pull requests to `main`, pushes to `feature/**`
 and manual dispatch; *(from the milestone-policy change, #274)* a push to `main` runs the short **Main short check** and the full suite runs

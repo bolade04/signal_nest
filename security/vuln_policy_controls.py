@@ -99,7 +99,7 @@ def binary_args(job: str) -> list[str]:
 
 BINARY_MANIFEST = "scanner-binaries-manifest.json"
 API_JOBS = ("frontend", "backend", "migrations", "integration")
-API_JOB_IDS = {"frontend": "frontend-quality", "backend": "backend-quality", "migrations": "migration-and-contract",
+API_JOB_IDS = {"frontend": "frontend-quality", "backend": "backend-checks", "migrations": "migration-and-contract",
                "integration": "integration-smoke"}
 
 # key: (report, gate arguments, inventory, vendored-pin report, binary staging manifest). The driver passes the

@@ -29,7 +29,7 @@ import gate  # noqa: E402
 import vuln_policy_controls as ctl  # noqa: E402
 
 WORKFLOW = HERE.parent / ".github" / "workflows" / "ci.yml"
-JOBS = {"container": "container-build", "reader": "revision-reader", "frontend": "frontend-quality", "backend": "backend-quality",
+JOBS = {"container": "container-build", "reader": "revision-reader", "frontend": "frontend-quality", "backend": "backend-checks",
         "migrations": "migration-and-contract", "integration": "integration-smoke"}
 # REPORTS key -> {--name of a real gate step whose arguments the driver must reuse: the inventory that step must read}
 REAL_STEPS = {"locks": {"locks-vuln": None}, "api-image": {"image-api-vuln": None}, "reader-image": {"image-reader-vuln": None},
@@ -76,6 +76,10 @@ PIP_TARGETS = ["apps/api/requirements-runtime.txt", "apps/api/requirements-dev.t
                "scripts/requirements-gate-hashes.txt", "security/requirements-semgrep.txt",
                "apps/revision-reader/requirements-dev.txt", "apps/revision-reader/requirements-toolcache-pip.txt"]
 VENDOR_PINS = [("vend-alpha", "1.0"), ("vend-beta", "2.0")]
+
+
+# The jobs that install the API venv without scanning it: the API test shards, and the required check that joins them.
+SHARD_JOBS = ("backend-tests", "backend-quality")
 
 
 def job_text(text: str, job: str) -> str:
@@ -269,6 +273,43 @@ class Pinning(unittest.TestCase):
             self.assertEqual(job.count("stage_inputs.py readonly"), len(envs))
         for group in set(JOBS) - set(ctl.API_JOBS):
             self.assertNotIn("stage_inputs.py readonly", job_text(self.text, JOBS[group]))
+        for name in SHARD_JOBS:                              # the same install, read-only before any repository code runs
+            with self.subTest(job=name):
+                job = job_text(self.text, name)
+                lines = [l.strip() for l in job.splitlines() if l.strip() and not l.strip().startswith("#")]
+                k = lines.index(logged[0])
+                self.assertEqual(lines[k:k + len(logged)], logged, "the install is not exactly the reviewed command list")
+                self.assertEqual(job.count("stage_inputs.py readonly"), 1)
+                self.assertLess(job.index(logged[-1] + "\n"), job.index("bash scripts/run-tests-api.sh"))
+
+    def test_the_unscanned_shard_environments_are_gated_against_the_scan_of_backend_checks(self):
+        # backend-tests and backend-quality install the API venv and run no scanner. Each one's own inventory must pass the
+        # gate backend-checks uses, with the same arguments, over backend-checks' reports, or an environment went unexamined.
+        shards, joined = (job_text(self.text, j) for j in SHARD_JOBS)
+        numbers = re.search(r"(?m)^        shard: \[(.*)\]$", shards).group(1).split(", ")
+        self.assertEqual(numbers, [str(i + 1) for i in range(len(numbers))])
+        inventories = {f"api-venv-shard-{k}": f"ci-logs/shards/backend-test-shard-{k}/api-venv-installed.json" for k in numbers}
+        inventories["api-venv-aggregate"] = "ci-logs/api-venv-installed.json"
+        steps = gate_steps(joined)
+        self.assertEqual(set(steps), set(inventories), "one gate per installed environment")
+        rep_name, args, _, vend_name, _ = ctl.REPORTS["backend-api-venv"]
+        for name, inventory in inventories.items():
+            with self.subTest(name):
+                path, toks = steps[name]
+                self.assertEqual(path, f"security-reports/{rep_name}")
+                rest = list(toks)
+                for flag, want in (("--installed-inventory", inventory), ("--vendored-report", f"security-reports/{vend_name}")):
+                    k = rest.index(flag)
+                    self.assertEqual(rest[k + 1], want)
+                    del rest[k:k + 2]
+                self.assertEqual(rest, args)
+        inspect = "run: apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json\n"
+        self.assertLess(shards.index("--shard-record"), shards.index(inspect), "the inventory follows the tests")
+        self.assertIn("name: backend-test-shard-${{ matrix.shard }}\n          path: ci-logs/\n", shards)
+        self.assertIn("pattern: backend-test-shard-*\n          path: ci-logs/shards\n", joined)
+        self.assertIn("name: security-reports-backend\n          path: security-reports/\n", job_text(self.text, JOBS["backend"]))
+        self.assertIn("name: security-reports-backend\n          path: security-reports\n", joined)
+        self.assertIn(inspect, joined)
 
     def test_every_installed_environment_is_staged_for_the_vendored_pin_scan_it_is_gated_on(self):
         for key, (_, args, inv_name, vend_name, _) in ctl.REPORTS.items():

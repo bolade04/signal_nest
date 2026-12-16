@@ -12,8 +12,9 @@ file, Trivy reads no ignore or configuration file from its working directory, so
 by ANY code the jobs run (a script, a test, a background process) cannot filter a scan, whatever its timing. The step check reads LINE SHAPES, not YAML meaning, so it fails closed: a quoted
 key, a flow mapping, another indentation or any unrecognised line is rejected rather than interpreted.
 No suppression file name may appear in the workflow outside the two reviewed configuration paths. In every
-job of ci.yml (all six run Trivy since the P6-CI-6 coverage-gap tranche of 2026-10-20: the four API-venv jobs
-scan their installed environments, the two security-scanned jobs also the binaries they execute), Trivy may run
+job of ci.yml (since the P6-CI-6 coverage-gap tranche of 2026-10-20 every required check runs Trivy: the four API-venv
+jobs scan their installed environments, the two security-scanned jobs also the binaries they execute; the API test
+shards and the job that joins them run none, and gate their inventories against backend-checks' scan), Trivy may run
 ONLY through the reviewed trivy-action steps: their number is
 pinned, every `uses:` reference is from a reviewed set (no local actions), no run line invokes `trivy`,
 and no scanning or gating step changes its working directory away from the one the run-time refusal
@@ -38,12 +39,14 @@ ROOT = HERE.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 # The run-time refusal's file names, pinned literally (a shrunk tuple in gate.py must fail here, not shrink the test).
 SUPPRESSION_FILES = (".trivyignore", ".trivyignore.yaml", ".trivyignore.yml", "trivy.yaml", "trivy.yml", ".trivy.yaml", ".trivy.yml")
-TRIVY_STEPS = {"frontend-quality": 6, "backend-quality": 7, "migration-and-contract": 6, "container-build": 17,
+TRIVY_STEPS = {"frontend-quality": 6, "backend-checks": 7, "backend-tests": 0, "backend-quality": 0, "migration-and-contract": 6, "container-build": 17,
                "integration-smoke": 6, "revision-reader": 9}
 REVIEWED_USES = {
     "frontend-quality": {"actions/checkout@v7", "actions/setup-node@v6", "actions/setup-python@v6", "actions/upload-artifact@v7",
                          "aquasecurity/trivy-action@v0.36.0"},
-    "backend-quality": {"actions/checkout@v7", "actions/setup-python@v6", "actions/upload-artifact@v7", "aquasecurity/trivy-action@v0.36.0"},
+    "backend-checks": {"actions/checkout@v7", "actions/setup-python@v6", "actions/upload-artifact@v7", "aquasecurity/trivy-action@v0.36.0"},
+    "backend-tests": {"actions/checkout@v7", "actions/setup-python@v6", "actions/upload-artifact@v7"},
+    "backend-quality": {"actions/checkout@v7", "actions/setup-python@v6", "actions/upload-artifact@v7", "actions/download-artifact@v8"},
     "migration-and-contract": {"actions/checkout@v7", "actions/setup-node@v6", "actions/setup-python@v6", "actions/upload-artifact@v7",
                                "aquasecurity/trivy-action@v0.36.0"},
     "integration-smoke": {"actions/checkout@v7", "actions/setup-python@v6", "actions/upload-artifact@v7", "aquasecurity/trivy-action@v0.36.0"},
