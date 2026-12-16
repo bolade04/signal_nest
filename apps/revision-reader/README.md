@@ -95,7 +95,9 @@ parameter can reach — an image `ENV` value would be overridable via
 
 As its **first** action the reader scrubs every `PG*` variable **and `HOME`** (libpq reads
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGHOST`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, … and its
-default `sslrootcert`/`passfile` live under `~`), all settable through the override channel.
+default `sslrootcert`/`passfile` live under `~`), and what the OpenSSL and Kerberos libraries
+bundled with the driver read (`OPENSSL_*`, `SSL_CERT_*`, `SSLKEYLOGFILE`, `KRB5*`), all settable
+through the override channel.
 
 It then connects with **discrete** `psycopg` keyword arguments — never a DSN string — to:
 
@@ -104,6 +106,7 @@ It then connects with **discrete** `psycopg` keyword arguments — never a DSN s
 - `sslmode="verify-full"` with `sslrootcert` = the baked CA path. The AWS RDS CA signs every
   customer's instance, so verify-full alone proves only "some RDS server" — the baked host is
   what says "ours", and the two together authenticate the intended server;
+- `gssencmode="disable"`, so Kerberos encryption can never replace TLS and its certificate check;
 - `password` = **the only value taken from the DSN**. It is percent-**decoded** and then
   gated to printable ASCII (`[\x21-\x7e]`, ≤256): a percent-encoded NUL is invisible to a
   raw-string check but truncates libpq's conninfo at the C boundary, silently dropping later
@@ -159,7 +162,7 @@ python -m pytest apps/revision-reader/tests -q
 discrete-parameter contract — the raw DSN is never forwarded and host/db/role are the baked
 constants — the decoded-password gate, the confirmed redirect/bracket exploits each refused
 with **zero** connection attempts, and two independent (security-lane and adversarial-lane)
-DSN attack corpora asserted disjoint — read-only enforcement, the `PG*`+`HOME` scrub, one SQL
+DSN attack corpora asserted disjoint — read-only enforcement, the environment scrub, the watchdog, one SQL
 statement, the frozen token set, the disjoint exit band, and an AST scan proving no
 forbidden import).
 `tests/test_dockerfile.py` covers the build contract — entrypoint form, empty
@@ -243,7 +246,7 @@ workflow fails closed with a named variable if you arrive early.
 6. **Invoke** — run `reader-run.yml`. It takes no inputs.
 
 If the task hangs, the job fails on the wait and the task is left to its own
-watchdog: the runner role deliberately holds no `ecs:StopTask`, because that
+watchdog, which ends it after 45 seconds with `READER-CONNECTION-FAILED`: the runner role deliberately holds no `ecs:StopTask`, because that
 permission could only be cluster-scoped and would also permit stopping the API
 and worker service tasks.
 

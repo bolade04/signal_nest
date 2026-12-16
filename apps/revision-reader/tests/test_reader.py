@@ -20,7 +20,9 @@ one enumeration.
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -196,6 +198,7 @@ def test_connect_uses_discrete_kwargs_and_never_forwards_the_dsn(baked):
     assert k["user"] == BAKED_USER
     assert k["sslmode"] == "verify-full"
     assert k["sslrootcert"] == baked.ca
+    assert k["gssencmode"] == "disable"  # Kerberos encryption would replace TLS
     assert k["password"] == SENTINEL_PW
     assert k["connect_timeout"] == R._CONNECT_TIMEOUT_SECONDS
     assert "default_transaction_read_only=on" in k["options"]
@@ -313,11 +316,13 @@ def test_tamper_detector_fires_on_host_mismatch(baked):
 
 
 # --------------------------------------------------------------------------- #
-# Scrub-first — PG* and HOME removed as the very first action, before the DSN.
+# Scrub-first — what libpq, OpenSSL and Kerberos read, removed before the DSN is read.
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("var", ["PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGHOSTADDR",
                                  "PGPORT", "PGSERVICE", "PGSERVICEFILE", "PGPASSFILE",
-                                 "PGOPTIONS", "PGSSLCERT", "HOME"])
+                                 "PGOPTIONS", "PGSSLCERT", "HOME", "OPENSSL_CONF",
+                                 "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "SSL_CERT_FILE",
+                                 "SSL_CERT_DIR", "SSLKEYLOGFILE", "KRB5CCNAME", "KRB5_CONFIG"])
 def test_connection_environment_scrubbed_before_connect(baked, var):
     import os
     baked.mp.setenv(var, "attacker-value")
@@ -332,6 +337,56 @@ def test_scrub_happens_before_argv_rejection(baked):
     install_fake_psycopg(baked.mp)
     assert run(["upgrade"]) == R.EXIT_ARGV_REJECTED   # argv still rejected
     assert "PGSSLMODE" not in os.environ              # but the scrub already ran first
+
+
+# --------------------------------------------------------------------------- #
+# The watchdog — a server that goes silent after login ends in one token, not a hang.
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("silent_in", ["connect", "execute"])
+def test_a_silent_server_ends_the_task(tmp_path, silent_in):
+    """A real process, because the watchdog ends it. The driver blocks for a minute."""
+    (tmp_path / "psycopg.py").write_text(
+        "import time, types\n"
+        "class Cursor:\n"
+        "    def __enter__(self): return self\n"
+        "    def __exit__(self, *a): return None\n"
+        "    def execute(self, q): time.sleep(60)\n"
+        "def connect(**kwargs):\n"
+        f"    if {silent_in!r} == 'connect': time.sleep(60)\n"
+        "    return types.SimpleNamespace(cursor=Cursor, close=lambda: None)\n"
+    )
+    (tmp_path / "ca.pem").write_text("ca")
+    script = (
+        "from revision_reader import reader as R, _pinned as P\n"
+        f"P.EXPECTED_DB_HOST, P.EXPECTED_DB_NAME = {BAKED_HOST!r}, {BAKED_DBNAME!r}\n"
+        f"P.EXPECTED_DB_USER, P.CA_BUNDLE_PATH = {BAKED_USER!r}, {str(tmp_path / 'ca.pem')!r}\n"
+        "R._DEADLINE_SECONDS = 0.5\n"
+        "raise SystemExit(R.main([]))\n"
+    )
+    package = str(Path(R.__file__).parents[1])
+    done = subprocess.run(  # noqa: S603 - this test's own interpreter and script
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30,
+        env={"PYTHONPATH": f"{tmp_path}:{package}", "DATABASE_URL":
+             f"postgresql+psycopg://{BAKED_USER}:pw@{BAKED_HOST}:5432/{BAKED_DBNAME}"},
+    )
+    assert (done.returncode, done.stdout) == (R.EXIT_CONNECT_FAILED, "")
+    assert done.stderr == "revision-reader: READER-CONNECTION-FAILED\n"
+
+
+def test_the_watchdog_outlasts_the_drivers_own_limits():
+    """It is a backstop: a slow login or a slow query still gets its own, more exact answer."""
+    driver_limits = R._CONNECT_TIMEOUT_SECONDS + R._STATEMENT_TIMEOUT_MS / 1000
+    assert driver_limits < R._DEADLINE_SECONDS <= 60
+
+
+def test_the_watchdog_ends_nothing_after_a_result(baked):
+    fired: list[bool] = []
+    baked.mp.setattr(R, "_DEADLINE_SECONDS", 0.2)
+    baked.mp.setattr(R, "_deadline_exceeded", lambda: fired.append(True))
+    install_fake_psycopg(baked.mp, rows=[("98289430a3ec",)])
+    assert run() == R.EXIT_OK
+    time.sleep(0.4)
+    assert fired == []
 
 
 # --------------------------------------------------------------------------- #
