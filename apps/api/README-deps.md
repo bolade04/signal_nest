@@ -115,15 +115,14 @@ guarantee.
 CERT-2 the compiler is pip-tools 7.6.2, whose header is correct. Checked in December 2026, only
 `scripts/requirements-gate-hashes.txt` and `apps/revision-reader/requirements-toolcache-pip.txt`
 still carry the 7.5.2-era header; the caveat below applies to those until they are regenerated.)*
-That text
-is wrong and is a defect in pip-tools 7.5.2's header reconstruction (`piptools/utils.py`,
+That text is wrong and is a defect in pip-tools 7.5.2's header reconstruction (`piptools/utils.py`,
 `get_compile_command`, handling of the negative-only `--no-index` flag): it prints the flag
 for its *default* value. Reproduction: `printf 'six\n' > req.in && pip-compile req.in`
 prints `--no-index` in the header while resolving from PyPI, and a real
 `pip-compile --no-index req.in` fails with "No matching distribution found". Use the
-commands above, never the header line. *(2026-10-20: the same caveat applies to
-`requirements-bootstrap.txt` and `requirements-locktools.txt`, compiled against PyPI with the commands
-above. `tools/verify_locks.py` re-resolves only the runtime and dev locks; the bootstrap and
+commands above, never the header line. *(`requirements-bootstrap.txt` and
+`requirements-locktools.txt` are compiled against PyPI with the commands above.
+`tools/verify_locks.py` re-resolves only the runtime and dev locks; the bootstrap and
 lock-toolchain locks are checked by their hash-checked installs, `pip check`, the scanned-as-installed
 reconciliation against them and the pin-agreement tests in `security/test_tooling_locks.py`, not by a
 resolution check.)*

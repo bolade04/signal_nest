@@ -96,8 +96,8 @@ parameter can reach — an image `ENV` value would be overridable via
 As its **first** action the reader scrubs every `PG*` variable **and `HOME`** (libpq reads
 `PGSSLMODE`, `PGSSLROOTCERT`, `PGHOST`, `PGSERVICE`, `PGSERVICEFILE`, `PGPASSFILE`, … and its
 default `sslrootcert`/`passfile` live under `~`), and what the OpenSSL and Kerberos libraries
-bundled with the driver read (`OPENSSL_*`, `SSL_CERT_*`, `SSLKEYLOGFILE`, `KRB5*`), all settable
-through the override channel.
+bundled with the driver read or could read (`OPENSSL_*`, `SSL_CERT_*`, `SSLKEYLOGFILE`, `KRB5*`)
+and the driver's own (`PSYCOPG_*`), all settable through the override channel.
 
 It then connects with **discrete** `psycopg` keyword arguments — never a DSN string — to:
 
@@ -142,7 +142,7 @@ tool's (`migrate` 0–7, `bootstrap` 10–20, `revision_status` 30–36,
 | 0  | Success; one revision printed to stdout |
 | 50 | **argv rejected** — an override `command` was supplied |
 | 51 | Config refused (DSN absent/bad scheme/bad password/host-tamper, or unbaked/missing pins/CA) |
-| 52 | Connection failed |
+| 52 | Connection failed, or the server stopped answering |
 | 53 | `alembic_version` table missing |
 | 54 | No revision rows |
 | 55 | Multiple revision rows |
@@ -245,10 +245,11 @@ workflow fails closed with a named variable if you arrive early.
    running the old image.
 6. **Invoke** — run `reader-run.yml`. It takes no inputs.
 
-If the task hangs, the job fails on the wait and the task is left to its own
-watchdog, which ends it after 45 seconds with `READER-CONNECTION-FAILED`: the runner role deliberately holds no `ecs:StopTask`, because that
-permission could only be cluster-scoped and would also permit stopping the API
-and worker service tasks.
+If the server stops answering, the reader's own watchdog ends the task after 45
+seconds with `READER-CONNECTION-FAILED` (52), and the job fails on that exit code.
+The runner role deliberately holds no `ecs:StopTask`, because that permission could
+only be cluster-scoped and would also permit stopping the API and worker service
+tasks.
 
 A `PENDING` result is never a `PASS`. An absent container exit code, an empty
 log stream, or output that is not a well-formed revision all fail the job as

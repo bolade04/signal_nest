@@ -108,11 +108,12 @@ _HOST_RE = re.compile(
 #: ``~/.postgresql/root.crt`` and default passfile ``~/.pgpass``). The OpenSSL and Kerberos
 #: libraries the driver bundles read their own: OPENSSL_CONF can lower the TLS version (and needs
 #: no writable path, /proc/self/environ will do), SSL_CERT_FILE and SSL_CERT_DIR name a CA,
-#: SSLKEYLOGFILE writes session keys, KRB5* configures GSSAPI. ECS ``containerOverrides``
+#: SSLKEYLOGFILE would make a build that supports it write session keys, KRB5* configures GSSAPI.
+#: PSYCOPG_* changes how the driver itself loads, waits and warns. ECS ``containerOverrides``
 #: can set environment, so all of these are attacker-influencable at RunTask time. They are
 #: scrubbed as the reader's FIRST action, before the DSN is even read and before the driver and
 #: its libraries are loaded.
-_SCRUBBED_ENV_PREFIXES = ("PG", "OPENSSL_", "SSL_CERT_", "KRB5")
+_SCRUBBED_ENV_PREFIXES = ("PG", "OPENSSL_", "SSL_CERT_", "KRB5", "PSYCOPG_")
 _SCRUBBED_ENV_EXACT = ("HOME", "SSLKEYLOGFILE")
 
 
@@ -123,10 +124,14 @@ def _fail(code: int) -> int:
 
 
 def _deadline_exceeded() -> None:
-    """End the process from the watchdog thread: the main thread may be blocked in the driver."""
-    _fail(EXIT_CONNECT_FAILED)
-    sys.stderr.flush()
-    os._exit(EXIT_CONNECT_FAILED)
+    """End the process from the watchdog thread: the main thread may be blocked in the driver.
+
+    It ends even when the token cannot be printed (PYTHONIOENCODING is the caller's to set)."""
+    try:
+        _fail(EXIT_CONNECT_FAILED)
+        sys.stderr.flush()
+    finally:
+        os._exit(EXIT_CONNECT_FAILED)
 
 
 def _scrub_connection_environment() -> None:

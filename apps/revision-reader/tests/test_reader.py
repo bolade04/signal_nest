@@ -322,7 +322,8 @@ def test_tamper_detector_fires_on_host_mismatch(baked):
                                  "PGPORT", "PGSERVICE", "PGSERVICEFILE", "PGPASSFILE",
                                  "PGOPTIONS", "PGSSLCERT", "HOME", "OPENSSL_CONF",
                                  "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "SSL_CERT_FILE",
-                                 "SSL_CERT_DIR", "SSLKEYLOGFILE", "KRB5CCNAME", "KRB5_CONFIG"])
+                                 "SSL_CERT_DIR", "SSLKEYLOGFILE", "KRB5CCNAME", "KRB5_CONFIG",
+                                 "PSYCOPG_WAIT_FUNC", "PSYCOPG_IMPL"])
 def test_connection_environment_scrubbed_before_connect(baked, var):
     import os
     baked.mp.setenv(var, "attacker-value")
@@ -342,9 +343,11 @@ def test_scrub_happens_before_argv_rejection(baked):
 # --------------------------------------------------------------------------- #
 # The watchdog — a server that goes silent after login ends in one token, not a hang.
 # --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("encoding", ["utf-8", "undefined"])
 @pytest.mark.parametrize("silent_in", ["connect", "execute"])
-def test_a_silent_server_ends_the_task(tmp_path, silent_in):
-    """A real process, because the watchdog ends it. The driver blocks for a minute."""
+def test_a_silent_server_ends_the_task(tmp_path, silent_in, encoding):
+    """A real process, because the watchdog ends it. The driver blocks for a minute. A caller can
+    set an encoding that makes every print fail: the task still ends, only without its token."""
     (tmp_path / "psycopg.py").write_text(
         "import time, types\n"
         "class Cursor:\n"
@@ -366,11 +369,12 @@ def test_a_silent_server_ends_the_task(tmp_path, silent_in):
     package = str(Path(R.__file__).parents[1])
     done = subprocess.run(  # noqa: S603 - this test's own interpreter and script
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=30,
-        env={"PYTHONPATH": f"{tmp_path}:{package}", "DATABASE_URL":
+        env={"PYTHONPATH": f"{tmp_path}:{package}", "PYTHONIOENCODING": encoding, "DATABASE_URL":
              f"postgresql+psycopg://{BAKED_USER}:pw@{BAKED_HOST}:5432/{BAKED_DBNAME}"},
     )
     assert (done.returncode, done.stdout) == (R.EXIT_CONNECT_FAILED, "")
-    assert done.stderr == "revision-reader: READER-CONNECTION-FAILED\n"
+    if encoding == "utf-8":
+        assert done.stderr == "revision-reader: READER-CONNECTION-FAILED\n"
 
 
 def test_the_watchdog_outlasts_the_drivers_own_limits():
