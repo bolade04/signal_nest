@@ -98,6 +98,22 @@ RUN apt-get update \
     && test "$(dpkg-query -W -f='${Version} ' libc6 libc-bin)" = "2.41-12+deb13u6 2.41-12+deb13u6 " \
     && rm -rf /var/lib/apt/lists/*
 
+# shadow security repair (Debian DSA-6714-1: CVE-2026-150246). The pinned base predates the advisory and ships the
+# shadow source package at 1:4.17.4-2; no python:3.12-slim carrying the fix had been published on 2026-12-16, when
+# this step was written. This upgrades the two installed binary packages of that ONE source package (the account
+# tools and their defaults file /etc/login.defs) to exactly the version the advisory names, from the base's own
+# trixie-security source: apt verifies the archive's signed InRelease against the image's debian-archive-keyring
+# (nothing here relaxes that), and the build fails unless both installed versions are exactly the fixed one.
+# Nothing else is installed or upgraded. The groupadd and useradd near the top of this stage run before this step,
+# with the old version and fixed arguments; the upgrade leaves the user and group they created unchanged.
+# Remove this step when the digest above moves to a python:3.12-slim that already carries the fix.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y --only-upgrade \
+        passwd=1:4.17.5-0+deb13u1 \
+        login.defs=1:4.17.5-0+deb13u1 \
+    && test "$(dpkg-query -W -f='${Version} ' passwd login.defs)" = "1:4.17.5-0+deb13u1 1:4.17.5-0+deb13u1 " \
+    && rm -rf /var/lib/apt/lists/*
+
 # ---------------------------------------------------------------------------
 # builder — install locked dependencies into an isolated virtualenv.
 # ---------------------------------------------------------------------------
