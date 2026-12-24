@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { safeExternalHref } from '@/lib/links';
+import shared from '@/test/fixtures/external-link-cases.json';
 
 describe('safeExternalHref', () => {
   it('keeps absolute http(s) URLs as given', () => {
@@ -32,5 +33,19 @@ describe('safeExternalHref', () => {
     expect(safeExternalHref(undefined)).toBeNull();
     expect(safeExternalHref(42)).toBeNull();
     expect(safeExternalHref({ href: 'https://example.com' })).toBeNull();
+  });
+
+  // The API's own suite runs this table against the rule that admits a source's licence link
+  // (test_source_notice_current.py), so the two rules cannot drift apart unnoticed.
+  it.each(shared.cases)('decides the case shared with the API: $why', ({ url, page, register }) => {
+    expect(safeExternalHref(url)).toBe(page ? url.trim() : null);
+    if (register) expect(safeExternalHref(url)).toBe(url);
+  });
+
+  it('never returns text that an href would resolve against this site', () => {
+    for (const { url } of shared.cases) {
+      const href = safeExternalHref(url);
+      if (href) expect(new URL(href, 'https://app.example/opportunities/1').host).not.toBe('app.example');
+    }
   });
 });

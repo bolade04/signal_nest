@@ -26,6 +26,7 @@ import {
   StatusBadge,
 } from '@/components/common/badges';
 import { ScoreMeter } from '@/components/common/score-meter';
+import { SourceNotice } from '@/components/common/source-notice';
 import { ErrorState, LoadingRows } from '@/components/common/states';
 import { RequireWorkspace } from '@/components/layout/require-workspace';
 import { Badge } from '@/components/ui/badge';
@@ -56,6 +57,8 @@ function EvidenceItem({ item }: { item: Record<string, unknown> }) {
   const timestamp = str(item.timestamp) ?? str(item.created_at);
   // Source-supplied links pass the scheme allow-list or render no link at all.
   const url = safeExternalHref(item.source_url) ?? safeExternalHref(item.url);
+  // The publisher is named beside the item it published; its licence notice is below it.
+  const publisher = str(item.publisher);
 
   return (
     <li className="rounded-md border border-border bg-background p-3">
@@ -63,8 +66,10 @@ function EvidenceItem({ item }: { item: Record<string, unknown> }) {
         {sourceType ? <Badge intent="outline">{titleCase(sourceType)}</Badge> : null}
         {author ? <span>{author}</span> : null}
         {timestamp ? <span>· {formatDateTime(timestamp)}</span> : null}
+        {publisher ? <span data-testid="evidence-publisher">Published by {publisher}</span> : null}
       </div>
       {excerpt ? <p className="text-sm text-foreground">{excerpt}</p> : null}
+      <SourceNotice publisher={publisher} attribution={str(item.attribution)} licenceUrl={item.licence_url} />
       {url ? (
         <a
           href={url}

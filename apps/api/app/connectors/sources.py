@@ -28,6 +28,8 @@ from datetime import date
 from enum import StrEnum
 from urllib.parse import urlsplit
 
+from app.connectors.content import is_public_https_link
+
 
 def _is_ip_literal(host: str) -> bool:
     try:
@@ -36,6 +38,52 @@ def _is_ip_literal(host: str) -> bool:
         return False
     return True
 
+
+#: Invisible characters Unicode nevertheless counts as letters (the Hangul fillers).
+_FILLERS = re.compile("[\u115f\u1160\u3164\uffa0]")
+#: Words that mark a text as still to be written.
+_TO_DO = ("todo", "tbc", "tbd", "tba", "fixme", "xxx")
+#: How a note to oneself starts: such a word alone or before punctuation ("TBC", "todo: ask"), or
+#: in capitals before a word that is not ("TODO add the notice"). "Todo el contenido ..." (all
+#: the content) and "TBC News" are not notes.
+_NOTE = re.compile(
+    rf"[\W_]*(?:(?i:{'|'.join(_TO_DO)})\s*(?:$|[^\w\s])|(?:{'|'.join(_TO_DO).upper()})\s+[a-z])"
+)
+#: Whole texts that state nothing.
+_NON_ANSWERS = frozenset(
+    {
+        "na", "none", "null", "nil", "unknown", "pending", "placeholder", "notapplicable",
+        "notrequired",
+    }
+)
+
+
+def _words(value: str | None) -> list[str]:
+    """``value``'s words in lower case: letters and digits only, a placeholder giving none."""
+    text = _FILLERS.sub("", value or "")
+    words = re.findall(r"[^\W_]+", text.casefold())
+    return [] if _NOTE.match(text) or "".join(words) in _NON_ANSWERS else words
+
+
+def _is_notice(value: str | None) -> bool:
+    """Whether ``value`` could be a notice at all: two letters or digits ("\u00a9 AP") and no
+    placeholder. It catches slips; it never judges whether the wording is the right one."""
+    return len("".join(_words(value))) >= 2
+
+
+def _is_decision_id(value: str | None) -> bool:
+    """Whether ``value`` could name a decision: decision and ticket ids ("DEC-0001", "D-9",
+    "#1234") carry a number, which "n/a", "none" or "not needed" do not."""
+    words = _words(value)
+    text = "".join(words)
+    return len(text) >= 2 and words[0] not in _TO_DO and any(ch.isdecimal() for ch in text)
+
+
+#: Said of a licence link (:func:`~app.connectors.content.is_public_https_link`).
+_LINK_RULE = (
+    "must be an https URL the page can show: https://host/path with a plain ASCII host name "
+    "(no xn-- name), without credentials, a port, spaces or a backslash"
+)
 
 #: Stable source identifier: lowercase slug, safe for logs, URLs and a DB column.
 SOURCE_KEY_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -74,7 +122,8 @@ class SourceRecord:
     feed_url: str
     #: Markets this source is cleared to serve, compared exactly.
     markets: tuple[str, ...]
-    #: Where the publisher's terms of use live (public URL).
+    #: Where the publisher's terms of use live (public URL). An operator's reference that no
+    #: page renders, so any https URL will do; the licence link's stricter rule is not for it.
     tos_url: str
     #: The publisher's robots policy location and the recorded disposition for the
     #: feed path (e.g. "feed path not disallowed for generic agents, reviewed <date>").
@@ -89,8 +138,17 @@ class SourceRecord:
     enabled: bool = False
     #: Hosts a redirect from the feed URL may land on (exact, https only).
     allowed_redirect_hosts: tuple[str, ...] = ()
-    #: Attribution text shown with the source's items.
+    #: The notice the publisher's licence requires beside the source's items (for the UK
+    #: Open Government Licence v3.0 its default statement; the licence's own wording is a
+    #: legal question and is never assumed here). Carried on every evidence entry the
+    #: source produces (``app.jobs.pipeline._evidence``) and in the organization export.
     attribution: str = ""
+    #: A public https link to the licence or attribution statement, shown with the notice.
+    licence_url: str | None = None
+    #: The public decision / ticket id recording that this source's licence asks for no
+    #: notice. A blank ``attribution`` alone is refused at approval: it cannot be told from a
+    #: forgotten one.
+    notice_not_required: str | None = None
     #: Politeness floor for this source: never fetched more often than this.
     min_fetch_interval_seconds: float | None = None
 
@@ -109,7 +167,29 @@ class SourceRecord:
             out.append("source_key is not a lowercase slug")
         if self.connector != "rss_news":
             out.append("connector must be rss_news")
-        parts = urlsplit(self.feed_url)
+        out.extend(self._feed_url_problems())
+        if not self.markets or not all(normalize_market(m) for m in self.markets):
+            out.append("markets must name at least one market")
+        try:
+            tos_scheme = urlsplit(self.tos_url).scheme
+        except ValueError:  # e.g. "https://[bad"
+            tos_scheme = ""
+        if tos_scheme != "https":
+            out.append("tos_url must be an https URL")
+        # A record still awaiting approval may lack its notice: the wording is part of what
+        # is being decided. From approval on (or once enabled) it must be settled.
+        if self.enabled or self.legal_status is LegalStatus.APPROVED:
+            out.extend(self.notice_problems())
+        else:
+            out.extend(self._licence_url_problems())
+        return out
+
+    def _feed_url_problems(self) -> list[str]:
+        out: list[str] = []
+        try:
+            parts = urlsplit(self.feed_url)
+        except ValueError:  # e.g. "https://[bad"
+            return ["feed_url must be an absolute https URL"]
         if parts.scheme != "https" or not parts.hostname:
             out.append("feed_url must be an absolute https URL")
         if parts.username or parts.password:
@@ -123,21 +203,64 @@ class SourceRecord:
             port = -1
         if port not in (None, 443):
             out.append("feed_url must use the default https port")
-        if not self.markets or not all(normalize_market(m) for m in self.markets):
-            out.append("markets must name at least one market")
-        if urlsplit(self.tos_url).scheme != "https":
-            out.append("tos_url must be an https URL")
+        return out
+
+    def _licence_url_problems(self) -> list[str]:
+        if self.licence_url is None or is_public_https_link(self.licence_url):
+            return []
+        return [f"licence_url {_LINK_RULE}"]
+
+    def notice_problems(self) -> list[str]:
+        """Why the record does not settle what notice its items carry; empty when it does.
+
+        It asks only that a notice, or the decision that none is needed, was written down.
+        Whether the wording satisfies the licence is a legal question no check here answers.
+        """
+        out: list[str] = []
+        if self.notice_not_required is not None:
+            if not _is_decision_id(self.notice_not_required):
+                out.append(
+                    "notice_not_required must name the decision that says so (a decision or "
+                    "ticket id, with its number)"
+                )
+            if (self.attribution or "").strip():
+                out.append("attribution and notice_not_required contradict each other")
+        elif not _is_notice(self.attribution):
+            out.append(
+                "attribution is blank or a placeholder: record the notice the licence "
+                "requires, or in notice_not_required the decision that it requires none"
+            )
+        return out + self._licence_url_problems()
+
+    @property
+    def approval_stands(self) -> bool:
+        """Approved, by a named and dated decision: what makes the record's wording more than a
+        draft. Disabling a source or taking it down does not withdraw its approval."""
+        return (
+            self.legal_status is LegalStatus.APPROVED
+            and bool(self.approval_reference)
+            and self.approved_on is not None
+        )
+
+    def activation_problems(self) -> list[str]:
+        """Every reason the record may not run; empty exactly when it may."""
+        out: list[str] = []
+        if not self.enabled:
+            out.append("enabled is not set")
+        if self.legal_status is not LegalStatus.APPROVED:
+            out.append("legal_status is not approved")
+        if not self.approval_reference:
+            out.append("approval_reference is missing")
+        if self.approved_on is None:
+            out.append("approved_on is missing")
+        out.extend(self.problems())
+        out.extend(p for p in self.notice_problems() if p not in out)
         return out
 
     def is_activatable(self) -> bool:
-        """True only for an enabled, well-formed record with a dated approval."""
-        return (
-            self.enabled
-            and self.legal_status is LegalStatus.APPROVED
-            and bool(self.approval_reference)
-            and self.approved_on is not None
-            and not self.problems()
-        )
+        """True only for an enabled, well-formed record with a dated approval and a settled
+        licence notice."""
+        return not self.activation_problems()
 
     def terms_record(self) -> dict:
         """The public provenance / ToS record (P6-PRIV-4), as plain JSON values."""
@@ -155,6 +278,9 @@ class SourceRecord:
             "approved_on": self.approved_on.isoformat() if self.approved_on else None,
             "legal_status": self.legal_status.value,
             "enabled": self.enabled,
+            "attribution": self.attribution,
+            "licence_url": self.licence_url,
+            "notice_not_required": self.notice_not_required,
         }
 
 

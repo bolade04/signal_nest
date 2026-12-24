@@ -392,8 +392,10 @@ def capture_source(
     if not matches:
         raise CorpusError(f"{source_key}: not in APPROVED_SOURCES")
     source = matches[0]
-    if not source.is_activatable() or source_key in takedowns:
-        raise CorpusError(f"{source_key}: not enabled and approved, or taken down")
+    if source_key in takedowns:
+        raise CorpusError(f"{source_key}: taken down")
+    if reasons := source.activation_problems():
+        raise CorpusError(f"{source_key}: not enabled and approved ({'; '.join(reasons)})")
     target = SourceTarget(source=source, fetch_url=source.feed_url, delivery="live")
     response = (fetcher or build_fetcher(settings)).fetch(
         source.feed_url, allowed_hosts=target.allowed_hosts

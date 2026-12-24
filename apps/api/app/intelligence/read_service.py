@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
+from app.connectors.notices import signal_sources
 from app.core.logging import get_logger, log_event
 from app.intelligence.persistence import get_latest_for_opportunity
 from app.intelligence.records import SignalIntelligenceRecord
@@ -40,9 +41,11 @@ from app.intelligence.schemas import (
     IntelligenceProvenance,
     IntelligenceRelevance,
     IntelligenceScoreBreakdown,
+    IntelligenceSource,
     IntelligenceVersionInfo,
     ScoreFactor,
 )
+from app.signals.models import NormalizedSignal
 
 logger = get_logger("signalnest.intelligence.read")
 
@@ -229,8 +232,16 @@ def get_opportunity_intelligence(
         )
         return None
 
+    # The record itself names no source; the signal it was made from does. Scoped to the
+    # workspace again, so the lookup cannot reach another tenant's signal on its own.
+    source = signal_sources(
+        db, [record.normalized_signal_id], scope=NormalizedSignal.workspace_id == workspace_id
+    ).get(record.normalized_signal_id)
+
     try:
         payload = _map_record(record)
+        # Not clipped like the other strings: half a licence notice would be a wrong one.
+        payload.source = IntelligenceSource(**source) if source is not None else None
     except Exception:
         # Fail safe: never surface a partial/again-untrusted object or a 500, and never
         # log the payload — only coarse versions + outcome.

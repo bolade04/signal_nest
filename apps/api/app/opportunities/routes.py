@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.audit.actions import opportunity_status_action
 from app.audit.service import record_audit
 from app.auth.dependencies import TenantContext, get_tenant_context, require_role
+from app.connectors.notices import with_current_notices
 from app.core.enums import OpportunityStatus, Role
 from app.core.errors import NotFoundError, ValidationDomainError
 from app.core.pagination import MAX_PAGE_SIZE, PAGINATION_RESPONSES, paginate
@@ -162,6 +163,7 @@ def get_opportunity(
     ).scalars()
 
     detail = with_sightings(db, workspace_id, [opp], OpportunityDetail)[0]
+    detail.observed_evidence = with_current_notices(detail.observed_evidence)
     detail.scores = [
         ScoreBreakdown(kind=s.kind, total=s.total, breakdown=s.breakdown) for s in scores
     ]

@@ -2891,6 +2891,13 @@
             "title": "Activatable",
             "type": "boolean"
           },
+          "activation_problems": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Activation Problems",
+            "type": "array"
+          },
           "approval_reference": {
             "anyOf": [
               {
@@ -2912,6 +2919,17 @@
               }
             ],
             "title": "Approved On"
+          },
+          "attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution"
           },
           "connector": {
             "anyOf": [
@@ -2961,12 +2979,34 @@
             ],
             "title": "Legal Status"
           },
+          "licence_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Url"
+          },
           "markets": {
             "items": {
               "type": "string"
             },
             "title": "Markets",
             "type": "array"
+          },
+          "notice_not_required": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Not Required"
           },
           "publisher": {
             "anyOf": [
@@ -4617,6 +4657,16 @@
           "score": {
             "$ref": "#/components/schemas/IntelligenceScoreBreakdown"
           },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntelligenceSource"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "version": {
             "$ref": "#/components/schemas/IntelligenceVersionInfo"
           }
@@ -4740,6 +4790,46 @@
           "version"
         ],
         "title": "IntelligenceScoreBreakdown",
+        "type": "object"
+      },
+      "IntelligenceSource": {
+        "description": "Who published the text the record quotes, and the notice its licence asks for.\n\n``facts.excerpt`` and every ``evidence`` quote are that one source's words. Taken from the\npublic source register when served (:mod:`app.connectors.notices`).",
+        "properties": {
+          "attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution"
+          },
+          "licence_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence Url"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          }
+        },
+        "title": "IntelligenceSource",
         "type": "object"
       },
       "IntelligenceVersionInfo": {
