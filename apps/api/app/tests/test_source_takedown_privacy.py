@@ -89,6 +89,9 @@ COUNT_NAMES = {
     "normalized_signals",
     "opportunities_deleted",
     "opportunities_redacted",
+    # C-TAKEDOWN-1: source-quoting claim warnings cleared from redacted cards. A count, as
+    # every other name here is: never an excerpt, never a row id.
+    "warnings_dropped",
     "feedback_removed",
     "clusters_deleted",
 }

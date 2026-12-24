@@ -12,7 +12,8 @@ transaction it:
    signals, their location evidence and intelligence records;
 3. deletes each opportunity built only from that source's signals (with its scores,
    validation evidence and the customers' feedback on it) and, for an opportunity that
-   also cites other sources, removes the source's entries from its observed evidence.
+   also cites other sources, removes the source's entries from its observed evidence and
+   every source-quoting claim warning from ``claims_warnings`` and ``risk_note``.
    It refuses the whole takedown (409 :data:`TAKEDOWN_BLOCKED_CODE`) when an opportunity
    it would delete, or an intelligence record of the source's signals, is referenced by an
    append-only recommendation brief or creative draft (D-N4 item 37);
@@ -57,6 +58,7 @@ from sqlalchemy.orm import Session
 from app.audit.actions import AuditAction
 from app.audit.service import record_audit
 from app.briefs.models import RecommendationBrief
+from app.claims.engine import _FLAGS as _CLAIM_FLAGS
 from app.connectors.feedcache import feed_cache
 from app.connectors.models import SourceTakedown, SourceTakedownCase
 from app.connectors.sources import APPROVED_SOURCES, SOURCE_KEY_PATTERN
@@ -202,6 +204,77 @@ def without_taken_down(db: Session, signals: list) -> list:
     return [s for s in signals if _signal_source_key(s) not in gone]
 
 
+#: Prefixes of the ``claims_warnings`` forms that embed a verbatim span of the source text,
+#: read from the claim engine's own pattern list, so the set can never drift. The engine's
+#: other two forms name the operator's blocked claim and the industry, never source text.
+#: The claim-safety check runs over ``" ".join(member.excerpt …)``, so a span belongs to no
+#: single signal and carries no provenance: see ``_clear_quoted_warnings``.
+_SOURCE_QUOTING_WARNINGS: tuple[str, ...] = tuple(
+    f"Detected {category.replace('_', ' ')}: '" for _pattern, category, _risk in _CLAIM_FLAGS
+)
+
+#: Operator ruling D3, option A (2026-12-03), for retention and takedown alike: when a redacted
+#: card holds any source-quoting claim warning, *all* of them are cleared, because nothing in
+#: the row records which cluster member a warning quoted. That over-redacts a warning quoting a
+#: surviving source, a loss the ruling accepts and
+#: ``test_a_mixed_card_also_loses_a_surviving_sources_warning`` pins. This flag switches the
+#: takedown path only.
+CLEAR_ALL_SOURCE_QUOTING_WARNINGS = True
+
+
+def _quotes_source_text(warning: object) -> bool:
+    """Whether one ``claims_warnings`` entry embeds a verbatim span of the source text.
+
+    The one copy: any other path that ruling D3 governs (the retention clock) imports it from
+    here rather than restating it.
+    """
+    return (
+        isinstance(warning, str)
+        and warning.endswith("'")
+        and warning.startswith(_SOURCE_QUOTING_WARNINGS)
+    )
+
+
+def _without_quoted_warnings(risk_note: str | None, removed: list[str]) -> str | None:
+    """``risk_note`` with every source-quoting warning gone.
+
+    The column is ``"; ".join(safety.warnings)`` when the check produced warnings and derived
+    prose otherwise. Removing the exact warning strings and then dropping any remaining
+    ``"; "``-separated part that is itself a source-quoting warning (a row whose warning list
+    was cleared earlier, or written by older code) rebuilds the join of what is kept, and
+    leaves prose that quotes nothing untouched.
+    """
+    if not risk_note:
+        return risk_note
+    note = risk_note
+    for warning in removed:
+        note = note.replace(warning, "")
+    parts = [part for part in note.split("; ") if part and not _quotes_source_text(part)]
+    return "; ".join(parts).strip().strip(";").strip()
+
+
+def _clear_quoted_warnings(opp: Opportunity) -> int:
+    """Clear the source-quoting claim warnings of one redacted card; return how many went.
+
+    ``claims_warnings`` and ``risk_note`` hold ``Detected <category>: '<span>'`` where the span
+    is a slice of the cluster members' **joined** text. No column records which member produced
+    it, so no exact redaction exists at this point (work order §2). Under option (a) the set
+    goes whole. ``risk_level`` is a column, not text, and is left alone; so are the two warning
+    forms that quote the operator's own blocked claim and the industry name, neither of which is
+    source text.
+    """
+    if not CLEAR_ALL_SOURCE_QUOTING_WARNINGS:
+        return 0
+    warnings = opp.claims_warnings if isinstance(opp.claims_warnings, list) else []
+    quoted = [w for w in warnings if _quotes_source_text(w)]
+    note_quoted = [p for p in (opp.risk_note or "").split("; ") if _quotes_source_text(p)]
+    if not quoted and not note_quoted:
+        return 0
+    opp.claims_warnings = [w for w in warnings if not _quotes_source_text(w)]
+    opp.risk_note = _without_quoted_warnings(opp.risk_note, quoted)
+    return len(quoted)
+
+
 def _evidence_cites(evidence: object, source_key: str) -> bool:
     return isinstance(evidence, list) and any(
         isinstance(e, dict) and e.get("source_key") == source_key for e in evidence
@@ -258,6 +331,7 @@ def _tenant_counts() -> dict:
         "normalized_signals": 0,
         "opportunities_deleted": 0,
         "opportunities_redacted": 0,
+        "warnings_dropped": 0,
         "feedback_removed": 0,
     }
 
@@ -298,6 +372,7 @@ def _purge(db: Session, source_key: str) -> tuple[dict[str, int], dict[_TenantKe
         "normalized_signals": len(norm_ids),
         "opportunities_deleted": 0,
         "opportunities_redacted": 0,
+        "warnings_dropped": 0,
         "feedback_removed": 0,
         "clusters_deleted": 0,
     }
@@ -327,9 +402,13 @@ def _purge(db: Session, source_key: str) -> tuple[dict[str, int], dict[_TenantKe
             for e in opp.observed_evidence
             if not (isinstance(e, dict) and e.get("source_key") == source_key)
         ]
+        # The entries carry ``source_key`` and filter exactly; the warning columns do not.
+        dropped = _clear_quoted_warnings(opp)
         redacted.add(opp.id)
         tenant = tenants[(opp.organization_id, opp.workspace_id)]
         tenant["opportunities_redacted"] += 1
+        tenant["warnings_dropped"] += dropped
+        counts["warnings_dropped"] += dropped
         tenant["redacted_ids"].append(opp.id)
     for chunk in _chunks(doomed):
         feedback = list(
