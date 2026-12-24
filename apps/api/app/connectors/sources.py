@@ -89,8 +89,13 @@ class SourceRecord:
     enabled: bool = False
     #: Hosts a redirect from the feed URL may land on (exact, https only).
     allowed_redirect_hosts: tuple[str, ...] = ()
-    #: Attribution text shown with the source's items.
+    #: The notice the publisher's licence requires beside the source's items (for the UK
+    #: Open Government Licence v3.0 its default statement; the licence's own wording is a
+    #: legal question and is never assumed here). Carried on every evidence entry the
+    #: source produces (``app.jobs.pipeline._evidence``) and in the organization export.
     attribution: str = ""
+    #: A public https link to the licence or attribution statement, shown with the notice.
+    licence_url: str | None = None
     #: Politeness floor for this source: never fetched more often than this.
     min_fetch_interval_seconds: float | None = None
 
@@ -127,6 +132,8 @@ class SourceRecord:
             out.append("markets must name at least one market")
         if urlsplit(self.tos_url).scheme != "https":
             out.append("tos_url must be an https URL")
+        if self.licence_url is not None and urlsplit(self.licence_url).scheme != "https":
+            out.append("licence_url must be an https URL")
         return out
 
     def is_activatable(self) -> bool:
@@ -155,6 +162,8 @@ class SourceRecord:
             "approved_on": self.approved_on.isoformat() if self.approved_on else None,
             "legal_status": self.legal_status.value,
             "enabled": self.enabled,
+            "attribution": self.attribution,
+            "licence_url": self.licence_url,
         }
 
 
