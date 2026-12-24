@@ -747,6 +747,25 @@ scope of the environment that contains them.)*
    development scope in that run's `scanner-binaries.summary.txt` gate summaries (MEDIUM, LOW and UNKNOWN rows are
    listed as `lower`), and all six end `RESULT: PASS`; none is resolved by this record.
 
+   *(2026-12-24: the pin moves from OpenTofu v1.12.5 to v1.13.13; the records above stay as measured.)* With Trivy's
+   database of 2026-12-24, v1.12.5 fails the binary gate on one CRITICAL, `CVE-2026-37236`
+   (`github.com/grpc-ecosystem/grpc-gateway/v2` v2.28.0, fixed in 2.29.0). v1.12.15, the newest 1.12 release that day,
+   embeds the same module version and fails too. v1.13.13 embeds v2.29.0 and passes the unchanged gate. Measured locally
+   with Trivy 0.76.0 on the linux_amd64 release executable: Go 1.27.5, 246 packages, 8 HIGH, 11 MEDIUM and 1 UNKNOWN
+   (`GO-2026-5932`). The archive was checked against the release's checksum file, and that file's signature against
+   OpenTofu's release workflow. The 8 HIGH findings are open and `REPORTED` at the development scope, not resolved:
+
+   | Advisory | Module | Installed | Fixed in |
+   |---|---|---|---|
+   | `CVE-2026-116587` | `github.com/go-jose/go-jose/v4` | v4.1.4 | 4.1.6 |
+   | `CVE-2026-116591` | `github.com/klauspost/compress` | v1.19.2 | 1.20.2 |
+   | `CVE-2026-56864` | `golang.org/x/mod` | v0.39.0 | 0.40.0 |
+   | `CVE-2026-56865` | `golang.org/x/mod` | v0.39.0 | 0.40.0 |
+   | `CVE-2026-78661` | `golang.org/x/net` | v0.57.0 | 0.62.0 |
+   | `CVE-2026-78669` | `golang.org/x/net` | v0.57.0 | 0.60.0 |
+   | `CVE-2026-97044` | `golang.org/x/net` | v0.57.0 | 0.64.0 |
+   | `CVE-2026-84445` | `google.golang.org/grpc` | v1.83.1 | 1.82.2, 1.83.2, 1.84.0-dev.0.20260825144003-d5a41119e0e3, 1.85.0-dev.0.20260825072537-93e31b48545e |
+
 **Population floors, re-derived from measured inventories** (local measurements on macOS builds of
 the same locks, which carry no environment markers; the pull request's exact-head CI run is the
 measurement of record). The floors are set somewhat below the measured counts, as the closure
