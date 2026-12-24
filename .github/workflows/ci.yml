@@ -6,12 +6,12 @@ name: CI
 # No Docker, PostgreSQL, Redis or paid API keys are required.
 #
 # Triggers (milestone-based post-merge CI, docs/operations/milestone-ci-policy.md). Pull requests to main run these
-# six jobs, unchanged, as the six required contexts. A push to main does NOT run this workflow: it runs the Main
-# short check (.github/workflows/main-push.yml) on the merge commit. At a completed milestone,
+# jobs: six carry the six required contexts, and Backend quality vouches for the two backend helper jobs. A push to
+# main does NOT run this workflow: it runs the Main short check (.github/workflows/main-push.yml) on the merge commit. At a completed milestone,
 # .github/workflows/milestone-validation.yml binds the milestone to its exact final main commit and then CALLS this
 # workflow (workflow_call), so these same jobs run there as "Milestone full suite / <job>". No step or job here is
 # conditioned on the event (tests/test_ci_milestone_policy.py), so the called suite runs everything a push run ran.
-# A manual dispatch of this file runs the six on the chosen ref and is never milestone evidence.
+# A manual dispatch of this file runs the same jobs on the chosen ref and is never milestone evidence.
 
 on:
   pull_request:
@@ -363,13 +363,17 @@ jobs:
           path: ci-logs/
           retention-days: 7
 
-  backend-quality:
-    name: Backend quality
+  # The required check "Backend quality" is three jobs since the API suite runs in parallel shards:
+  #   backend-checks   everything that check always did except the suite: lock reproducibility, installed-environment
+  #                    scans and gates, Ruff, the PostgreSQL proofs, the negative controls;
+  #   backend-tests    the API suite, split by test file into 4 shards (apps/api/tools/shard_tests.py);
+  #   backend-quality  carries the required name. It fails unless the other two succeeded AND the shards together ran
+  #                    exactly the suite it collects itself, each test once, with a single run's skips and xfails.
+  backend-checks:
+    name: Backend checks (locks, scans, lint, PostgreSQL proofs)
     runs-on: ubuntu-latest
-    # A disposable PostgreSQL service so the dialect-aware durable-job claim
-    # (FOR UPDATE SKIP LOCKED) is exercised against a real database. The app under
-    # test still runs in default local mode (SQLite) — only the opt-in, gated
-    # integration test reads TEST_POSTGRES_URL and connects here directly.
+    # A disposable PostgreSQL service for the PostgreSQL proofs. The app under test still runs in
+    # default local mode (SQLite); only the tests that read TEST_POSTGRES_URL connect here directly.
     services:
       postgres:
         image: postgres:16
@@ -509,7 +513,7 @@ jobs:
 
       - name: Stage the scanner binary on this job's PATH
         if: always()
-        run: python3 security/stage_inputs.py binaries --pins security/scanner-binaries.json --job backend-quality --out .scanner-binaries --manifest security-reports/scanner-binaries-manifest.json
+        run: python3 security/stage_inputs.py binaries --pins security/scanner-binaries.json --job backend-checks --out .scanner-binaries --manifest security-reports/scanner-binaries-manifest.json
 
       - name: Trivy — the scanner binary on this job's PATH (Go binary analysis)
         if: always()
@@ -529,7 +533,7 @@ jobs:
         if: always()
         run: >-
           python3 security/gate.py vuln security-reports/trivy-scanner-binaries-vuln.json --name scanner-binaries
-          --kind binary --artifact .scanner-binaries --binary-job backend-quality --binary-pins security/scanner-binaries.json
+          --kind binary --artifact .scanner-binaries --binary-job backend-checks --binary-pins security/scanner-binaries.json
           --binary-manifest security-reports/scanner-binaries-manifest.json
 
       - name: Gate — API venv (every installed distribution scanned, exactly the locks, vendored packages analysed; CRITICAL fails)
@@ -554,29 +558,6 @@ jobs:
 
       - name: Ruff check
         run: apps/api/.venv/bin/python -m ruff check apps/api 2>&1 | tee ci-logs/backend-ruff.log
-
-      - name: Backend tests
-        # Invoke the repo bash scripts directly (they use apps/api/.venv); this
-        # job sets up Python only, so it must not depend on npm/Node.
-        # A migrated + seeded DB is required for the HTTP-isolation integration tests.
-        # TEST_POSTGRES_URL points the opt-in, gated cross-worker claim test at the
-        # disposable postgres service above; every other test stays on local SQLite.
-        env:
-          TEST_POSTGRES_URL: postgresql+psycopg://signalnest:signalnest@localhost:5432/signalnest_test
-        run: |
-          bash scripts/demo-setup.sh 2>&1 | tee ci-logs/backend-demo-setup.log
-          # P6-CI-8: measure and REPORT coverage; this is not a gate (no --cov-fail-under).
-          bash scripts/run-tests-api.sh --cov=app --cov-branch --cov-report=term --cov-report=xml:../../ci-logs/coverage-api.xml 2>&1 | tee ci-logs/backend-pytest.log
-          { echo '### API coverage (report only, no threshold)'; grep -E '^TOTAL' ci-logs/backend-pytest.log || echo 'coverage total not found'; } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload API coverage report (P6-CI-8, report only)
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-api
-          path: ci-logs/coverage-api.xml
-          retention-days: 30
-          if-no-files-found: warn
 
       - name: PostgreSQL proofs (P6-CI-4 migration chain, P6-CI-5 job-store concurrency)
         # The PostgreSQL proof modules (migration chain, job-store concurrency, LLM budget accounting,
@@ -764,6 +745,233 @@ jobs:
           name: backend-logs
           path: ci-logs/
           retention-days: 7
+
+  backend-tests:
+    name: Backend tests (shard ${{ matrix.shard }} of 4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false            # a failing shard must not hide another shard's failures
+      matrix:
+        shard: [1, 2, 3, 4]
+    # A disposable PostgreSQL service so the dialect-aware durable-job claim
+    # (FOR UPDATE SKIP LOCKED) is exercised against a real database. The app under
+    # test still runs in default local mode (SQLite) — only the opt-in, gated
+    # integration test reads TEST_POSTGRES_URL and connects here directly.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: signalnest
+          POSTGRES_PASSWORD: signalnest
+          POSTGRES_DB: signalnest_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U signalnest"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: apps/api/requirements-dev.txt
+
+      - name: Create fresh API virtualenv and install (dev extras)
+        # The reviewed install of every API venv (see backend-checks), read-only from here on.
+        run: |
+          mkdir -p ci-logs
+          python -m venv --clear apps/api/.venv
+          apps/api/.venv/bin/python -m pip install --isolated --require-hashes --only-binary :all: --no-deps -r apps/api/requirements-bootstrap.txt 2>&1 | tee ci-logs/pip-install.log
+          apps/api/.venv/bin/pip install --isolated --require-hashes --only-binary :all: -r apps/api/requirements-dev.txt 2>&1 | tee -a ci-logs/pip-install.log
+          apps/api/.venv/bin/pip install --no-deps --no-build-isolation -e apps/api 2>&1 | tee -a ci-logs/pip-install.log
+          python3 security/stage_inputs.py readonly apps/api/.venv
+
+      - name: Backend tests (this shard)
+        # Invoke the repo bash scripts directly (they use apps/api/.venv); this
+        # job sets up Python only, so it must not depend on npm/Node.
+        # A migrated + seeded DB is required for the HTTP-isolation integration tests.
+        # TEST_POSTGRES_URL points the opt-in, gated cross-worker claim test at the
+        # disposable postgres service above; every other test stays on local SQLite.
+        # The whole suite is collected; the tests of other shards are deselected by name, and backend-quality proves
+        # that nothing was lost. P6-CI-8 coverage: only the raw data is written here; backend-quality combines it.
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://signalnest:signalnest@localhost:5432/signalnest_test
+          SHARD: ${{ matrix.shard }}
+          COVERAGE_FILE: ../../ci-logs/coverage.data
+        run: |
+          bash scripts/demo-setup.sh 2>&1 | tee ci-logs/backend-demo-setup.log
+          bash scripts/run-tests-api.sh -p tools.shard_plugin --shard "${SHARD}/4" --shard-record "../../ci-logs/shard-record-${SHARD}.json" --cov=app --cov-branch --cov-report= 2>&1 | tee ci-logs/backend-pytest.log
+
+      - name: This shard's API venv is still read-only, after the tests that used it
+        # Measured here, where the tests ran: a gate in backend-quality can only look at that job's own copy.
+        if: always()
+        run: |
+          writable="$(find apps/api/.venv ! -type l -perm /222 -print -quit)"
+          test -z "$writable" || { echo "::error::writable after the tests: $writable"; exit 1; }
+
+      - name: Inventory this shard's API venv as installed, after the tests
+        if: always()
+        # backend-quality gates this inventory against the scan backend-checks made of the same locked installation.
+        run: apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json
+
+      - name: Upload this shard's record, coverage data, inventory and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-shard-${{ matrix.shard }}
+          path: ci-logs/
+          retention-days: 30
+          if-no-files-found: error
+
+  backend-quality:
+    name: Backend quality
+    runs-on: ubuntu-latest
+    needs: [backend-checks, backend-tests]
+    # always(): GitHub reports a SKIPPED required check as a success, and without this line a failed or cancelled
+    # shard would skip this job. It runs whatever happened, and its first own step fails unless every needed job's
+    # result is exactly `success`; after that only the two always() uploads at the end run in a failed or cancelled run.
+    if: always()
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Every backend job this check stands for succeeded (failed, cancelled and skipped all fail here)
+        env:
+          CHECKS_RESULT: ${{ needs.backend-checks.result }}
+          TESTS_RESULT: ${{ needs.backend-tests.result }}
+        run: python3 apps/api/tools/shard_tests.py results "backend-checks=${CHECKS_RESULT}" "backend-tests=${TESTS_RESULT}"
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: apps/api/requirements-dev.txt
+
+      - name: Create fresh API virtualenv and install (dev extras)
+        # The reviewed install of every API venv (see backend-checks), read-only from here on.
+        run: |
+          mkdir -p ci-logs
+          python -m venv --clear apps/api/.venv
+          apps/api/.venv/bin/python -m pip install --isolated --require-hashes --only-binary :all: --no-deps -r apps/api/requirements-bootstrap.txt 2>&1 | tee ci-logs/pip-install.log
+          apps/api/.venv/bin/pip install --isolated --require-hashes --only-binary :all: -r apps/api/requirements-dev.txt 2>&1 | tee -a ci-logs/pip-install.log
+          apps/api/.venv/bin/pip install --no-deps --no-build-isolation -e apps/api 2>&1 | tee -a ci-logs/pip-install.log
+          python3 security/stage_inputs.py readonly apps/api/.venv
+
+      - name: Download what every shard recorded
+        uses: actions/download-artifact@v8
+        with:
+          pattern: backend-test-shard-*
+          path: ci-logs/shards
+
+      - name: Download the scan reports of backend-checks
+        uses: actions/download-artifact@v8
+        with:
+          name: security-reports-backend
+          path: security-reports
+
+      - name: Collect the whole API suite once (nothing runs)
+        # The reference for the proof below, with the shards' environment: what is collected may depend on it.
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://signalnest:signalnest@localhost:5432/signalnest_test
+        run: bash scripts/run-tests-api.sh -p tools.shard_plugin --collect-only -qq --shard-record ../../ci-logs/backend-collection.json 2>&1 | tee ci-logs/backend-collect.log
+
+      - name: Backend tests (the shards ran exactly the collected suite, each test once)
+        run: |
+          python3 apps/api/tools/shard_tests.py verify --reference ci-logs/backend-collection.json --records ci-logs/shards --shards 4 2>&1 | tee ci-logs/backend-shards.log
+          { echo '### API tests, all shards'; cat ci-logs/backend-shards.log; } >> "$GITHUB_STEP_SUMMARY"
+
+      # The API venvs of the four shards and of this job are installed from the same hash locks as the one
+      # backend-checks scanned. Each one's own inventory goes through the same gate, against that scan: a package
+      # missing from the scan or outside the locks fails here, as backend-checks' final inventory does there.
+      # --env-root, and so --require-read-only and the vendored list, read THIS job's copy; that a shard's own
+      # environment stayed read-only is checked in the shard.
+      - name: Inventory this job's API venv as installed
+        run: apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json
+
+      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks
+        run: >-
+          python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name api-venv-shard-1
+          --kind tooling --artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52
+          --locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt --locked-extra signalnest-api
+          --vendored-report security-reports/trivy-vendored-pins-vuln.json --vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt
+          --require-read-only
+          --installed-inventory ci-logs/shards/backend-test-shard-1/api-venv-installed.json
+
+      - name: Gate — API venv of shard 2, its inventory against the scan of backend-checks
+        run: >-
+          python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name api-venv-shard-2
+          --kind tooling --artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52
+          --locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt --locked-extra signalnest-api
+          --vendored-report security-reports/trivy-vendored-pins-vuln.json --vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt
+          --require-read-only
+          --installed-inventory ci-logs/shards/backend-test-shard-2/api-venv-installed.json
+
+      - name: Gate — API venv of shard 3, its inventory against the scan of backend-checks
+        run: >-
+          python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name api-venv-shard-3
+          --kind tooling --artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52
+          --locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt --locked-extra signalnest-api
+          --vendored-report security-reports/trivy-vendored-pins-vuln.json --vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt
+          --require-read-only
+          --installed-inventory ci-logs/shards/backend-test-shard-3/api-venv-installed.json
+
+      - name: Gate — API venv of shard 4, its inventory against the scan of backend-checks
+        run: >-
+          python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name api-venv-shard-4
+          --kind tooling --artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52
+          --locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt --locked-extra signalnest-api
+          --vendored-report security-reports/trivy-vendored-pins-vuln.json --vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt
+          --require-read-only
+          --installed-inventory ci-logs/shards/backend-test-shard-4/api-venv-installed.json
+
+      - name: Gate — API venv of this job, its inventory against the scan of backend-checks
+        run: >-
+          python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name api-venv-aggregate
+          --kind tooling --artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52
+          --locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt --locked-extra signalnest-api
+          --vendored-report security-reports/trivy-vendored-pins-vuln.json --vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt
+          --require-read-only
+          --installed-inventory ci-logs/api-venv-installed.json
+
+      - name: API coverage of all shards together (P6-CI-8, report only)
+        # P6-CI-8: measure and REPORT coverage; this is not a gate (no --fail-under).
+        working-directory: apps/api
+        env:
+          COVERAGE_FILE: ../../ci-logs/coverage-combined.data
+        run: |
+          .venv/bin/python -m coverage combine --keep ../../ci-logs/shards/backend-test-shard-*/coverage.data
+          .venv/bin/python -m coverage xml -o ../../ci-logs/coverage-api.xml
+          .venv/bin/python -m coverage report 2>&1 | tee ../../ci-logs/backend-coverage.log
+          { echo '### API coverage (report only, no threshold)'; grep -E '^TOTAL' ../../ci-logs/backend-coverage.log || echo 'coverage total not found'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload API coverage report (P6-CI-8, report only)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-api
+          path: ci-logs/coverage-api.xml
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload the proof that the shards ran the whole suite, and the venv gate summaries
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-quality-proof
+          path: |
+            ci-logs/backend-collection.json
+            ci-logs/backend-shards.log
+            security-reports/api-venv-shard-*.summary.txt
+            security-reports/api-venv-aggregate.summary.txt
+          retention-days: 30
+          if-no-files-found: warn
 
   migration-and-contract:
     name: Migrations and API contract

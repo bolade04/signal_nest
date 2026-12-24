@@ -61,7 +61,7 @@ everything) to both commands above, review the diff and commit both files togeth
 
 ## Verification in CI
 
-Job *Backend quality*, step "Lock reproducibility (linux/amd64)", runs
+Job *Backend checks* (until 2026-12-15 *Backend quality*, which now joins it), step "Lock reproducibility (linux/amd64)", runs
 `tools/verify_locks.py` with the toolchain above in a separate venv (from `apps/api`:
 `../../.locktools/bin/python tools/verify_locks.py`). For each lock it checks that:
 
