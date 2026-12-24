@@ -41,7 +41,7 @@ AWS.**~~ *(struck 2026-10-13: accurate when written on 2026-07-24; stale since 2
   tokens) is tracked.
 - **Locking mechanism.** §7 names a **DynamoDB lock table** primarily, allowing
   "the tool-native equivalent" (S3 `use_lockfile` conditional-write locking,
-  supported by the pinned OpenTofu ≥ 1.12.3). DynamoDB is authored here as the
+  supported by the pinned OpenTofu ≥ 1.13.13). DynamoDB is authored here as the
   plan's named mechanism; the live-bootstrap authorizer may drop the table in
   favor of `use_lockfile` before executing.
 - **Own lockfile.** As a standalone root it owns its provider constraint and

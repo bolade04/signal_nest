@@ -79,7 +79,12 @@ The `versions.tf` constraints are bounded ranges; the committed
 `.terraform.lock.hcl` records the exact selected provider version and checksums
 (generated in the earlier tool-assisted tranche — no longer deferred).
 
-- OpenTofu: `>= 1.12.3, < 1.13.0` (validated with 1.12.5)
+- OpenTofu: `>= 1.13.13, < 1.14.0`; CI runs exactly 1.13.13. (Until 2026-12-24: `>= 1.12.3, < 1.13.0`,
+  validated with 1.12.5. The 1.12 series, up to 1.12.15, embeds grpc-gateway v2.28.0, CVE-2026-37236.)
+  **This range is a declaration, not a guard:** OpenTofu does not enforce `required_version` in `.tf`
+  files (measured with 1.12.5, 1.12.15 and 1.13.13). The exact version is enforced by CI's
+  `tofu_version` and by `scripts/check_toolchain_integrity.py`; run that script, or `tofu version`,
+  before any live step.
 - AWS provider source: `hashicorp/aws`
 - AWS provider constraint: `>= 6.55.0, < 6.56.0`; **locked to `6.55.0`** in
   `.terraform.lock.hcl`.
