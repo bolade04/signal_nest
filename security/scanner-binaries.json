@@ -34,15 +34,15 @@
       "installed_by": "aquasecurity/trivy-action@v0.36.0 with version: v0.76.0 (its setup-trivy step puts the binary on PATH)"
     },
     "tofu": {
-      "version": "1.12.5",
+      "version": "1.13.13",
       "module": "github.com/opentofu/opentofu",
-      "module_version": "v1.12.5",
+      "module_version": "v1.13.13",
       "platform": "linux_amd64",
-      "sha256": "36dae7ca1e4f1552a6faef27179dc16ef403203e956f31416c17b3d87a38c3f4",
-      "release_asset": "tofu_1.12.5_linux_amd64.zip",
-      "release_asset_sha256": "dade9650e6b74fc7a8b986bd8717497d32f9e09cf82e479afef4977fa3085536",
-      "release_checksums": "https://github.com/opentofu/opentofu/releases/download/v1.12.5/tofu_1.12.5_SHA256SUMS",
-      "installed_by": "opentofu/setup-opentofu@v1 with tofu_version: 1.12.5 and tofu_wrapper: false"
+      "sha256": "478f3b7e50593e192f800dfea45c2564de494a5cd1e6b70884a48c7b2799b703",
+      "release_asset": "tofu_1.13.13_linux_amd64.zip",
+      "release_asset_sha256": "fd5382d25a14f19fd03c6190407bd1e940492b81cbf72c00a6d0743a0eba7068",
+      "release_checksums": "https://github.com/opentofu/opentofu/releases/download/v1.13.13/tofu_1.13.13_SHA256SUMS",
+      "installed_by": "opentofu/setup-opentofu@v1 with tofu_version: 1.13.13 and tofu_wrapper: false"
     }
   }
 }

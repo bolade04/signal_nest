@@ -2353,7 +2353,7 @@ jobs:
           # Pinned to the Gate 4N execution contract. Without this the action installs
           # `latest`, and scripts/check_toolchain_integrity.py would assert a version the
           # workflow never established.
-          tofu_version: 1.12.5
+          tofu_version: 1.13.13
           tofu_wrapper: false
 
       # --- Gate 4N-I4: operator permission and toolchain guards -------------------

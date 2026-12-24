@@ -9,7 +9,7 @@ terraform {
   # OpenTofu is the authoritative IaC CLI (INFRA-4 decision). The constraint is
   # a bounded compatibility range, not an exact pin; the exact version is pinned
   # in the later tool-assisted tranche.
-  required_version = ">= 1.12.3, < 1.13.0"
+  required_version = ">= 1.13.13, < 1.14.0"
 
   required_providers {
     aws = {

@@ -41,7 +41,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-EXPECTED_TOFU_VERSION = "1.12.5"
+EXPECTED_TOFU_VERSION = "1.13.13"
 EXPECTED_PROVIDER_VERSION = "6.55.0"
 PROVIDER_SOURCE = "registry.opentofu.org/hashicorp/aws"
 
