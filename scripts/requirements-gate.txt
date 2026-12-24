@@ -8,7 +8,7 @@
 # all. A control that cannot import its parser is a control that does not run.
 #
 # PINNED, not floated. Every other toolchain dependency in this repository is pinned to an exact
-# version (OpenTofu 1.12.5, AWS provider 6.55.0, and the image digests in the staging record),
+# version (OpenTofu 1.13.13, AWS provider 6.55.0, and the image digests in the staging record),
 # and a parser is more load-bearing than most: a version that changes how a block scalar is
 # read changes what every graded step is understood to do.
 PyYAML==6.0.3
