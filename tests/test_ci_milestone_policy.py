@@ -1,7 +1,7 @@
 """Milestone-based post-merge CI: event selection, concurrency isolation, the short check and the evidence verifier.
 
 The policy (docs/operations/milestone-ci-policy.md): pull requests to main run the six required jobs of ci.yml
-unchanged; a push to main runs only the Main short check (.github/workflows/main-push.yml); a completed milestone
+(one of them, Backend quality, joins helper jobs that carry no required name); a push to main runs only the Main short check (.github/workflows/main-push.yml); a completed milestone
 runs the full suite on its exact final main commit through .github/workflows/milestone-validation.yml, which binds
 the request and then calls ci.yml (workflow_call), so those six jobs appear as "Milestone full suite / <name>".
 
@@ -40,6 +40,11 @@ RUN = 50_000_000_001
 # The six required contexts of the main ruleset, in ci.yml job order.
 SIX = ("Frontend quality", "Backend quality", "Migrations and API contract", "Container build and security",
        "Integration smoke", "Revision reader (unit, IaC contract, in-image)")
+# The other jobs of ci.yml: no ruleset names them, so each must be vouched for by a required job (see "a required check
+# made of several jobs" below). With them, every check a run of ci.yml produces, in job order.
+HELPERS = ("Backend checks (locks, scans, lint, PostgreSQL proofs)",
+           *(f"Backend tests (shard {k} of 4)" for k in (1, 2, 3, 4)))
+CI_CHECKS = (SIX[0], *HELPERS, *SIX[1:])
 
 
 def _load(path: Path) -> dict:
@@ -235,9 +240,19 @@ def check_names(path: Path, prefix: str = "") -> list[str]:
             assert job["uses"].startswith("./.github/workflows/"), job["uses"]
             names += check_names(REPO_ROOT / job["uses"][2:], prefix + job["name"] + " / ")
         else:
-            assert "if" not in job, f"{path.name}#{job_id}: a job-level if: is outside this model"
-            names.append(prefix + job["name"])
+            assert job.get("if", "always()") == "always()", f"{path.name}#{job_id}: a job-level if: is outside this model"
+            names += [prefix + evaluate(job["name"], {"matrix": leg}) for leg in matrix_legs(job)]
     return names
+
+
+def matrix_legs(job: dict) -> list[dict]:
+    """The `matrix` context of every run of a job: one empty context without a strategy, else one per listed value."""
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if matrix is None:
+        return [{}]
+    (key, values), = matrix.items()                  # one plain list; include/exclude or a second axis is not modelled
+    assert key not in ("include", "exclude") and isinstance(values, list) and values, matrix
+    return [{key: value} for value in values]
 
 
 def selected(event: dict) -> dict[str, list[str]]:
@@ -252,37 +267,37 @@ PUSH_MAIN = {"name": "push", "branch": "main"}
 
 
 def test_a_pull_request_to_main_runs_the_six_required_jobs_unchanged():
-    assert selected(pr()) == {"ci.yml": list(SIX)}
-    ruleset_contexts = set(SIX)
-    assert set(check_names(CI)) == ruleset_contexts
+    assert selected(pr()) == {"ci.yml": list(CI_CHECKS)}
+    assert [n for n in check_names(CI) if n in SIX] == list(SIX), "each required context is produced exactly once"
+    assert len(set(CI_CHECKS)) == len(CI_CHECKS) and not set(HELPERS) & set(SIX)
 
 
 def test_a_pull_request_that_edits_the_short_check_also_measures_it_without_touching_the_six():
     got = selected(pr(changed=[".github/workflows/main-push.yml"]))
-    assert got == {"ci.yml": list(SIX), "main-push.yml": ["Main short check"]}
+    assert got == {"ci.yml": list(CI_CHECKS), "main-push.yml": ["Main short check"]}
     assert selected(pr(changed=["scripts/verify_milestone_evidence.py"]))["main-push.yml"] == ["Main short check"]
 
 
 def test_a_push_to_main_selects_the_short_path_only():
     got = selected(PUSH_MAIN)
     assert got == {"main-push.yml": ["Main short check"]}
-    assert not set(SIX) & {n for names in got.values() for n in names}, "no required name may run on a main push"
+    assert not set(CI_CHECKS) & {n for names in got.values() for n in names}, "no required name may run on a main push"
 
 
 def test_feature_branch_pushes_keep_the_full_suite():
-    assert selected({"name": "push", "branch": "feature/x/y"}) == {"ci.yml": list(SIX)}
+    assert selected({"name": "push", "branch": "feature/x/y"}) == {"ci.yml": list(CI_CHECKS)}
     assert selected({"name": "push", "branch": "ci/p6-anything"}) == {}
 
 
 def test_a_milestone_dispatch_selects_the_binding_and_the_full_suite_under_prefixed_names():
     got = selected({"name": "workflow_dispatch", "workflow": "milestone-validation.yml"})
-    assert got == {"milestone-validation.yml": list(vme.REQUIRED_JOB_NAMES)}
+    assert got == {"milestone-validation.yml": [vme.BINDING_JOB_NAME] + [f"{vme.SUITE_CALLER_JOB_NAME} / {n}" for n in CI_CHECKS]}
     assert vme.REQUIRED_JOB_NAMES == (vme.BINDING_JOB_NAME,) + tuple(f"{vme.SUITE_CALLER_JOB_NAME} / {n}" for n in SIX)
     assert not set(SIX) & set(got["milestone-validation.yml"]), "milestone checks can neither satisfy nor block a PR"
 
 
 def test_a_plain_ci_dispatch_is_unchanged_and_carries_no_milestone_names():
-    assert selected({"name": "workflow_dispatch", "workflow": "ci.yml"}) == {"ci.yml": list(SIX)}
+    assert selected({"name": "workflow_dispatch", "workflow": "ci.yml"}) == {"ci.yml": list(CI_CHECKS)}
 
 
 def test_the_ci_triggers_are_exactly_the_policy():
@@ -297,8 +312,185 @@ def test_the_milestone_suite_needs_the_binding_and_calls_ci_unmodified():
     assert suite == {"name": vme.SUITE_CALLER_JOB_NAME, "needs": "milestone-binding",
                      "uses": "./.github/workflows/ci.yml"}, "no if:, with: or secrets: may alter the called suite"
     assert jobs["milestone-binding"]["name"] == vme.BINDING_JOB_NAME
-    assert tuple(job["name"] for job in _load(CI)["jobs"].values()) == SIX
-    assert vme.REQUIRED_JOB_NAMES == tuple(check_names(MILESTONE)), "the verifier requires exactly what the run carries"
+    assert tuple(job["name"] for job in _load(CI)["jobs"].values() if job["name"] in SIX) == SIX
+    helpers = {f"{vme.SUITE_CALLER_JOB_NAME} / {n}" for n in HELPERS}
+    assert vme.REQUIRED_JOB_NAMES == tuple(n for n in check_names(MILESTONE) if n not in helpers), \
+        "the verifier requires everything the run carries except the helper jobs, which a required job vouches for"
+
+
+# ============================================================================ a required check made of several jobs
+RESULTS_COMMAND = "python3 apps/api/tools/shard_tests.py results"
+VERIFY_COMMAND = re.compile(r"^python3 apps/api/tools/shard_tests\.py verify --reference ci-logs/backend-collection\.json "
+                            r"--records ci-logs/shards --shards (\d+) 2>&1 \| tee ci-logs/backend-shards\.log$", re.M)
+
+
+STRICT_SHELL = "bash --noprofile --norc -euo pipefail {0}"
+SHARD_ENVIRONMENT = {"TEST_POSTGRES_URL": "postgresql+psycopg://signalnest:signalnest@localhost:5432/signalnest_test"}
+# The steps of the two jobs the proof consists of that may run after a failure. Every other step there is unconditional.
+ALWAYS_STEPS = {
+    "backend-tests": ("This shard's API venv is still read-only, after the tests that used it",
+                      "Inventory this shard's API venv as installed, after the tests",
+                      "Upload this shard's record, coverage data, inventory and logs"),
+    "backend-quality": ("Upload API coverage report (P6-CI-8, report only)",
+                        "Upload the proof that the shards ran the whole suite, and the venv gate summaries"),
+}
+
+
+def _venv_gate(name: str, inventory: str) -> str:
+    return (f"python3 security/gate.py vuln security-reports/trivy-api-venv-vuln.json --name {name} --kind tooling "
+            "--artifact apps/api/.venv --env-root apps/api/.venv --min-lang-packages 52 "
+            "--locked-by apps/api/requirements-bootstrap.txt --locked-by apps/api/requirements-dev.txt "
+            "--locked-extra signalnest-api --vendored-report security-reports/trivy-vendored-pins-vuln.json "
+            "--vendored-artifact .vendored-pins --vendored-target api-venv/requirements-vendored-pip.txt "
+            f"--require-read-only --installed-inventory {inventory}")
+
+
+def proof_commands(count: int) -> dict[str, list[tuple[dict, str]]]:
+    """job -> (environment, command, whitespace folded) of each step that runs or proves the suite, in order."""
+    gates = [({}, _venv_gate(f"api-venv-shard-{k}", f"ci-logs/shards/backend-test-shard-{k}/api-venv-installed.json"))
+             for k in range(1, count + 1)]
+    return {
+        "backend-tests": [
+            ({**SHARD_ENVIRONMENT, "SHARD": "${{ matrix.shard }}", "COVERAGE_FILE": "../../ci-logs/coverage.data"},
+             "bash scripts/demo-setup.sh 2>&1 | tee ci-logs/backend-demo-setup.log "
+             f'bash scripts/run-tests-api.sh -p tools.shard_plugin --shard "${{SHARD}}/{count}" '
+             '--shard-record "../../ci-logs/shard-record-${SHARD}.json" --cov=app --cov-branch --cov-report= '
+             "2>&1 | tee ci-logs/backend-pytest.log"),
+            ({}, 'writable="$(find apps/api/.venv ! -type l -perm /222 -print -quit)" '
+                 'test -z "$writable" || { echo "::error::writable after the tests: $writable"; exit 1; }'),
+            ({}, "apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json"),
+        ],
+        "backend-quality": [
+            (SHARD_ENVIRONMENT, "bash scripts/run-tests-api.sh -p tools.shard_plugin --collect-only -qq "
+                                "--shard-record ../../ci-logs/backend-collection.json 2>&1 | tee ci-logs/backend-collect.log"),
+            ({}, "python3 apps/api/tools/shard_tests.py verify --reference ci-logs/backend-collection.json "
+                 f"--records ci-logs/shards --shards {count} 2>&1 | tee ci-logs/backend-shards.log "
+                 "{ echo '### API tests, all shards'; cat ci-logs/backend-shards.log; } >> \"$GITHUB_STEP_SUMMARY\""),
+            ({}, "apps/api/.venv/bin/python -m pip inspect > ci-logs/api-venv-installed.json"),
+            *gates,
+            ({}, _venv_gate("api-venv-aggregate", "ci-logs/api-venv-installed.json")),
+        ],
+    }
+
+
+def proof_problems(doc: dict, count: int) -> list[str]:
+    """The edits reviewed so far that would leave a step of the proof in the file and take its effect away."""
+    problems, jobs = [], doc["jobs"]
+    if doc.get("defaults") != {"run": {"shell": STRICT_SHELL}} or any("defaults" in job for job in jobs.values()):
+        problems.append("a shell other than the strict one: a failure before a pipe could pass")
+    if "PYTEST_ADDOPTS" in str(doc):
+        problems.append("PYTEST_ADDOPTS can leave tests out of the reference and of every shard alike")
+    for job_id, commands in proof_commands(count).items():
+        steps = jobs[job_id]["steps"]
+        for step in steps:
+            if step.get("if") != ("always()" if step["name"] in ALWAYS_STEPS[job_id] else None) or "shell" in step \
+                    or "working-directory" in step and step["name"] != "API coverage of all shards together (P6-CI-8, report only)":
+                problems.append(f"{job_id}: the step {step['name']!r} has a condition, shell or directory of its own")
+        found = [(step.get("env") or {}, " ".join(str(step.get("run", "")).split())) for step in steps]
+        at = [found.index(c) if c in found else -1 for c in commands]
+        if -1 in at or at != list(range(at[0], at[0] + len(at))):
+            problems.append(f"{job_id}: the steps that run and prove the suite are not the reviewed ones, in order")
+    return problems
+
+
+def fan_in_problems(ci_text: str) -> list[str]:
+    """The ways reviewed so far for a job without a required name to fail, or not run, and leave the required checks green.
+
+    GitHub reports a skipped required check as a success, and skips a job when a job it needs did not succeed. So a
+    required job that needs a helper must run `always()` and refuse every result but `success` before anything else."""
+    doc = yaml.safe_load(ci_text)
+    jobs, problems = doc["jobs"], []
+    required = {i: j for i, j in jobs.items() if j["name"] in SIX}
+    if [j["name"] for j in required.values()] != list(SIX):
+        problems.append("the six required names are not each carried by one job")
+    vouched = set()
+    for job_id, job in required.items():
+        needs = [job["needs"]] if isinstance(job.get("needs"), str) else list(job.get("needs") or [])
+        helpers = [n for n in needs if n not in required]
+        if not helpers:
+            continue
+        if helpers != needs:
+            problems.append(f"{job_id}: needs required jobs as well as helpers")
+        if job.get("if") != "always()":
+            problems.append(f"{job_id}: without `if: always()` a failed helper skips it, which counts as a success")
+        gate = job["steps"][1]
+        results = {f"{n.split('-')[-1].upper()}_RESULT": f"${{{{ needs.{n}.result }}}}" for n in helpers}
+        pairs = " ".join(f'"{n}=${{{n.split("-")[-1].upper()}_RESULT}}"' for n in helpers)
+        if not str(job["steps"][0].get("uses")).startswith("actions/checkout@") or \
+                {k: v for k, v in gate.items() if k != "name"} != {"env": results, "run": f"{RESULTS_COMMAND} {pairs}"}:
+            problems.append(f"{job_id}: its first step after the checkout does not refuse every result but success")
+        vouched |= set(helpers)
+    for job_id, job in jobs.items():
+        if job_id not in required and job_id not in vouched:
+            problems.append(f"{job_id}: no required job vouches for it")
+        if "continue-on-error" in job or any("continue-on-error" in step for step in job["steps"]):
+            problems.append(f"{job_id}: continue-on-error reports a failure as a success")
+    shards = [leg.get("shard") for leg in matrix_legs(jobs.get("backend-tests", {}))]
+    count = len(shards)
+    run = "\n".join(str(s.get("run", "")) for s in jobs.get("backend-tests", {}).get("steps", []))
+    joined = VERIFY_COMMAND.findall("\n".join(str(s.get("run", "")) for s in jobs["backend-quality"]["steps"]))
+    if shards != list(range(1, count + 1)) or f'--shard "${{SHARD}}/{count}"' not in run or joined != [str(count)]:
+        problems.append(f"the matrix {shards}, the shards' K/N and the proof's --shards {joined} disagree")
+    return problems + proof_problems(doc, count)
+
+
+PROOF_STEP = "      - name: Backend tests (the shards ran exactly the collected suite, each test once)\n"
+PROOF_RUN = "          python3 apps/api/tools/shard_tests.py verify "
+
+
+def test_no_helper_job_can_fail_or_be_skipped_under_a_green_required_check():
+    assert fan_in_problems(CI.read_text(encoding="utf-8")) == []
+    assert HELPERS == tuple(n for n in check_names(CI) if n not in SIX)
+
+
+@pytest.mark.parametrize("label, old, new", [
+    ("no always(): a failed shard skips the required job", "    if: always()\n    steps:\n", "    steps:\n"),
+    ("success() skips it the same way", "    if: always()\n    steps:\n", "    if: success()\n    steps:\n"),
+    ("!cancelled() skips it in a cancelled run", "    if: always()\n    steps:\n",
+     "    if: ${{ !cancelled() }}\n    steps:\n"),
+    ("a helper dropped from needs", "needs: [backend-checks, backend-tests]", "needs: [backend-checks]"),
+    ("a helper dropped from the gate", ' "backend-tests=${TESTS_RESULT}"', ""),
+    ("a gate fed a constant", "TESTS_RESULT: ${{ needs.backend-tests.result }}", "TESTS_RESULT: success"),
+    ("a gate fed another job's result", "TESTS_RESULT: ${{ needs.backend-tests.result }}",
+     "TESTS_RESULT: ${{ needs.backend-checks.result }}"),
+    ("a gate that cannot fail", ' "backend-tests=${TESTS_RESULT}"', ' "backend-tests=${TESTS_RESULT}" || true'),
+    ("a conditional gate", "        env:\n          CHECKS_RESULT:", "        if: success()\n        env:\n          CHECKS_RESULT:"),
+    ("a helper whose failure is reported as success", "    strategy:\n      fail-fast: false",
+     "    continue-on-error: true\n    strategy:\n      fail-fast: false"),
+    ("a step whose failure is ignored", "      - name: Backend tests (this shard)\n",
+     "      - name: Backend tests (this shard)\n        continue-on-error: true\n"),
+    ("a shard missing from the matrix", "shard: [1, 2, 3, 4]", "shard: [1, 2, 3]"),
+    ("a shard listed twice", "shard: [1, 2, 3, 4]", "shard: [1, 2, 3, 3]"),
+    ("the shards split another way", '"${SHARD}/4"', '"${SHARD}/5"'),
+    ("the proof expects fewer shards", "--records ci-logs/shards --shards 4", "--records ci-logs/shards --shards 3"),
+    ("the proof is gone", "shard_tests.py verify", "shard_tests.py plan"),
+    ("the proof cannot fail", "| tee ci-logs/backend-shards.log", "| tee ci-logs/backend-shards.log || true"),
+    *[(f"the proof step is switched off: {what}", PROOF_STEP, PROOF_STEP + line) for what, line in (
+        ("if: false", "        if: false\n"), ("if: failure()", "        if: failure()\n"),
+        ("if: cancelled()", "        if: cancelled()\n"), ("a weaker shell", "        shell: bash -e {0}\n"),
+        ("sh", "        shell: sh\n"))],
+    *[(f"the proof command cannot fail: {line.strip()}", PROOF_RUN, line + PROOF_RUN) for line in (
+        "          exit 0\n", "          set +e\n", "          set +o pipefail\n")],
+    ("a job-level shell", "    if: always()\n    steps:\n",
+     "    if: always()\n    defaults:\n      run:\n        shell: bash -e {0}\n    steps:\n"),
+    ("a weaker workflow shell", "    shell: bash --noprofile --norc -euo pipefail {0}", "    shell: bash -e {0}"),
+    ("options that every process obeys", "  LLM_MOCK_SEED: signalnest-ci\n",
+     "  LLM_MOCK_SEED: signalnest-ci\n  PYTEST_ADDOPTS: -k scoring\n"),
+    ("a shard gate switched off", "      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks\n",
+     "      - name: Gate — API venv of shard 1, its inventory against the scan of backend-checks\n        if: false\n"),
+    ("a shard gate that reads another shard", "backend-test-shard-2/api-venv-installed.json", "backend-test-shard-1/api-venv-installed.json"),
+    ("the read-only check gone from the shards", "! -type l -perm /222 -print -quit", "! -type l -perm /222 -false"),
+    ("the reference collects less", "--collect-only -qq", "--collect-only -qq -k scoring"),
+    ("the shards run less", "--cov=app --cov-branch --cov-report=", "-k scoring --cov=app --cov-branch --cov-report="),
+    ("a new job nothing waits for", "\n  backend-tests:\n",
+     "\n  backend-extra:\n    name: Extra\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 1\n  backend-tests:\n"),
+    ("the required name moves to a helper", "    name: Backend checks (locks, scans, lint, PostgreSQL proofs)\n",
+     "    name: Backend quality\n"),
+])
+def test_the_fan_in_guard_catches_each_weakening(label, old, new):
+    text = CI.read_text(encoding="utf-8")
+    assert text.count(old) == 1, f"{label}: the mutation applies once"
+    assert fan_in_problems(text.replace(old, new)), label
 
 
 # ============================================================================ event-gated steps (equivalence)
@@ -317,6 +509,9 @@ ALLOWED_GITHUB_EXPRESSIONS = {
     "github.sha": 5,
     "github.workspace": 2,
 }
+# The one job-level condition: the literal `always()`, which reads nothing and selects the job on every event alike. The
+# required Backend quality needs it, or a failed shard would skip it (fan_in_problems above).
+ALWAYS_JOB = ("backend-quality", "always()")
 # The runner variables that reveal the event, the ref or the workflow (a milestone run differs from a push run only in
 # these), in any form: $NAME, ${NAME:-}, os.environ["NAME"], process.env.NAME, env.NAME.
 EVENT_VARIABLES = re.compile(
@@ -443,7 +638,7 @@ def event_gating_problems(ci_text: str, code_overrides: dict | None = None) -> l
         if _GITHUB_WORD.search(cond) or "inputs" in cond or "toJSON" in cond:
             problems.append(f"a condition reads the run's context: {cond!r}")
     for job_id, job in (doc.get("jobs") or {}).items():
-        if "if" in job:
+        if "if" in job and (job_id, job["if"]) != ALWAYS_JOB:
             problems.append(f"{job_id}: a job-level condition")
     if EVENT_VARIABLES.search(ci_text):
         problems.append("ci.yml names an event/ref/workflow runner variable")
@@ -491,6 +686,16 @@ def test_the_event_gating_guard_catches_a_conditioned_step(label, line):
     text = CI.read_text(encoding="utf-8")
     assert text.count(PG_STEP) == 1
     assert event_gating_problems(text.replace(PG_STEP, PG_STEP + line)), label
+
+
+def test_the_event_gating_guard_accepts_no_other_job_condition():
+    text = CI.read_text(encoding="utf-8")
+    always = "    if: always()\n    steps:\n"
+    assert text.count(always) == 1
+    for other in ("success()", "failure()", "always() && needs.backend-tests.result == 'success'"):
+        assert event_gating_problems(text.replace(always, f"    if: {other}\n    steps:\n")), other
+    for job in ("backend-tests", "container-build"):     # always() itself, on a job that has no reason for it
+        assert event_gating_problems(text.replace(f"\n  {job}:\n", f"\n  {job}:\n    if: always()\n", 1)), job
 
 
 def test_the_event_gating_guard_catches_run_text_and_invoked_scripts():
